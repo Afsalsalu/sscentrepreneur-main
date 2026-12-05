@@ -6,7 +6,7 @@ import re
 import random
 import string
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 import pdfkit
 # Third-party imports for payment integration and email handling
@@ -578,8 +578,19 @@ def admin_dashboard(request):
     if not profile:
         return redirect("exam:entrepreneur_userlogin")
 
-    progress = MainExamProgress.objects.filter(user=user).order_by("-attempt_number")
+    progress = MainExamProgress.objects.filter(user=user).order_by("-attempt_number", "-id")
     last_attempt = progress.first() if progress.exists() else None
+    active_attempt = progress.filter(is_active=True).first()
+    attempts_used = max(
+        [entry.attempt_number for entry in progress if entry.attempt_number],
+        default=0,
+    )
+    retry_exam = bool(
+        not active_attempt
+        and last_attempt
+        and last_attempt.status != "Passed"
+        and attempts_used < MAIN_EXAM_MAX_ATTEMPTS
+    )
 
     tec_certificate_status = False
 
@@ -602,13 +613,14 @@ def admin_dashboard(request):
         else:
             certificate_status = "Congratulations! You have passed the exam. Please complete your details to pay for the certificate."
             payment_button = True  # Set payment button here
+    elif last_attempt.status == "In Progress":
+        certificate_status = "Your main exam is in progress. Continue the exam to submit it."
     elif last_attempt.status == "Failed Attempt 1":
-        if last_attempt.attempt_number == 1:
-            certificate_status = "Your 1st attempt failed. You have only 1 chance remaining. Better luck on the 2nd attempt!"
-        else:
-            certificate_status = "You have failed on the 1st attempt. Please review the material and try again."
+        certificate_status = "Your 1st attempt failed. You have 2 chances remaining."
     elif last_attempt.status == "Failed Attempt 2":
-        certificate_status = "You have failed the exam twice. The exam is frozen. No more chances available. Sorry!"
+        certificate_status = "Your 2nd attempt failed. You have 1 chance remaining."
+    elif last_attempt.status == "Failed Attempt 3":
+        certificate_status = "You have failed the exam three times. No more attempts are available."
     else:
         certificate_status = "Exam not attempted. Please complete the assessment to take the exam."
 
@@ -634,6 +646,10 @@ def admin_dashboard(request):
         "razorpay_key_id": settings.RAZORPAY_KEY_ID,
         "razorpay_order_id": order_id,
         "amount": 100,
+        "active_attempt": active_attempt,
+        "retry_exam": retry_exam,
+        "attempts_used": attempts_used,
+        "max_attempts": MAIN_EXAM_MAX_ATTEMPTS,
     }
 
     return render(request, "web/exam/dashboard.html", context)
@@ -863,266 +879,531 @@ def calculate_score(questions, user_answers):
 
 
 from web.models import CentreUserAccount
-#@login_required
-def main_exam(request):
-    MAX_ATTEMPTS = 2
-    PASSING_SCORE_PERCENTAGE = 50  
-    MAX_MALPRACTICE_WARNINGS = 3  
 
-    user = request.user
+MAIN_EXAM_DURATION_SECONDS = 3600
+MAIN_EXAM_MAX_ATTEMPTS = 3
+MAIN_EXAM_MAX_WARNINGS = 3
+MAIN_EXAM_PASSING_PERCENTAGE = 50
 
-    if request.method == "POST":
-        submitted_answers = request.POST
-        malpractice_attempts = request.session.get("malpractice_attempts", 0)
 
-        question_ids = request.session.get("exam_questions", [])
-        questions = MainExamQuestion.objects.filter(id__in=question_ids)
+def _attempt_question_ids(attempt):
+    return [int(value) for value in (attempt.assigned_question_ids or [])]
 
-        total_questions = len(questions)
-        if total_questions == 0:
-            messages.error(request, "Error: No questions found for the exam.")
-            return redirect("exam:dashboard")
 
-        correct_answers_count = 0
-        for question in questions:
-            selected_option_id = submitted_answers.get(f"question_{question.id}")
-            if selected_option_id:
-                try:
-                    selected_option = MainExamOption.objects.get(id=selected_option_id)
-                    if selected_option.is_correct:
-                        correct_answers_count += 1
-                except MainExamOption.DoesNotExist:
-                    pass
+def _attempt_data(attempt):
+    return {
+        "attempt_id": str(attempt.attempt_id),
+        "warning_count": attempt.warning_count,
+        "warning_reasons": list(attempt.warning_reasons or []),
+        "deadline_at": attempt.deadline_at.isoformat() if attempt.deadline_at else "",
+        "attempt_number": attempt.attempt_number,
+        "status": attempt.status,
+    }
 
-        score_percentage = (correct_answers_count / total_questions) * 100
-        passed = score_percentage >= PASSING_SCORE_PERCENTAGE
 
-        previous_attempts = MainExamProgress.objects.filter(user=user).order_by("-attempt_number")
-        attempt_number = 1 if not previous_attempts.exists() else previous_attempts.first().attempt_number + 1
+def _request_attempt_id(request):
+    value = request.POST.get("attempt_id") or request.GET.get("attempt_id")
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
 
-        if previous_attempts.exists() and previous_attempts.first().status == "Passed":
+
+def _create_main_exam_attempt(user, question_ids=None):
+    user_model = get_user_model()
+    with transaction.atomic():
+        locked_user = user_model.objects.select_for_update().get(pk=user.pk)
+        if MainExamProgress.objects.filter(user=locked_user, status="Passed").exists():
+            return None
+
+        active = (
+            MainExamProgress.objects.select_for_update()
+            .filter(user=locked_user, is_active=True)
+            .order_by("-attempt_number", "-id")
+            .first()
+        )
+        if active:
+            return active
+
+        last_attempt = (
+            MainExamProgress.objects.filter(user=locked_user)
+            .order_by("-attempt_number", "-id")
+            .first()
+        )
+        attempt_number = (last_attempt.attempt_number + 1) if last_attempt else 1
+        if attempt_number > MAIN_EXAM_MAX_ATTEMPTS:
+            return None
+
+        available_ids = list(MainExamQuestion.objects.values_list("pk", flat=True))
+        requested_ids = []
+        for value in question_ids or []:
             try:
-                temp_user = get_object_or_404(TemporaryUser, user=user)
-                with transaction.atomic():
-                    ensure_centre_user_account_for_pass(
-                        user=user,
-                        temp_user=temp_user,
-                        username=user.username,
-                    )
-            except LocalCentreUserAccountError as exc:
-                logger.error(
-                    "Local CentreUserAccount repair failed user_id=%s candidate_id=%s error_type=%s",
-                    user.pk,
-                    getattr(temp_user, "pk", "unknown"),
-                    type(exc).__name__,
-                )
-                messages.error(
-                    request,
-                    "Your exam is already passed, but local centre access needs support review.",
-                )
-            except Exception as exc:
-                logger.error(
-                    "Passed-exam local account repair failed user_id=%s error_type=%s",
-                    user.pk,
-                    type(exc).__name__,
-                )
-                messages.error(
-                    request,
-                    "Your exam is already passed, but local centre access needs support review.",
-                )
-            else:
-                messages.info(request, "You have already passed the exam.")
-            return redirect("exam:dashboard")
-
-        if attempt_number > MAX_ATTEMPTS:
-            messages.error(request, "You have reached the maximum number of attempts.")
-            return redirect("exam:dashboard")
-
-        # **Fail attempt due to malpractice**
-        if malpractice_attempts >= MAX_MALPRACTICE_WARNINGS:
-            request.session["malpractice_attempts"] = 0  
-            MainExamProgress.objects.create(
-                user=user,
-                attempt_number=attempt_number,
-                correct_answers=0,
-                total_questions=total_questions,
-                status=f"Failed due to Malpractice (Attempt {attempt_number})",
-                completed_at=timezone.now(),
+                value = int(value)
+            except (TypeError, ValueError):
+                continue
+            if value in available_ids and value not in requested_ids:
+                requested_ids.append(value)
+        if not requested_ids:
+            requested_ids = random.sample(
+                available_ids, min(50, len(available_ids))
             )
-            messages.error(request, "Your exam attempt has been failed due to malpractice.")
-            return redirect("exam:dashboard")
+        if not requested_ids:
+            return None
 
-        # Save exam progress
-        MainExamProgress.objects.create(
-            user=user,
+        now = timezone.now()
+        return MainExamProgress.objects.create(
+            user=locked_user,
+            status="In Progress",
             attempt_number=attempt_number,
-            correct_answers=correct_answers_count,
-            total_questions=total_questions,
-            status="Passed" if passed else f"Failed Attempt {attempt_number}",
-            completed_at=timezone.now(),
+            total_questions=len(requested_ids),
+            assigned_question_ids=requested_ids,
+            deadline_at=now + timedelta(seconds=MAIN_EXAM_DURATION_SECONDS),
+            is_active=True,
         )
 
-        request.session.pop("exam_questions", None)
 
-        if passed:
-            user = request.user
-            temp_user = None
-            try:
-                temp_user = get_object_or_404(TemporaryUser, user=user)
-                with transaction.atomic():
-                    temp_user.main_exam_passed = True
-                    temp_user.save(update_fields=["main_exam_passed"])
+def _get_or_create_main_exam_attempt(request):
+    attempt_id = _request_attempt_id(request)
+    if attempt_id:
+        attempt = MainExamProgress.objects.filter(
+            user=request.user, attempt_id=attempt_id
+        ).first()
+        if attempt and attempt.is_active:
+            return attempt
 
-                    main_reg = MainExamRegistration.objects.filter(user=user).first()
-                    if main_reg is not None:
-                        main_reg.is_mail_send = True
-                        main_reg.is_passed = True
-                        main_reg.save(update_fields=["is_mail_send", "is_passed"])
-                    else:
-                        logger.warning(
-                            "MainExamRegistration missing user_id=%s candidate_id=%s",
-                            user.pk,
-                            temp_user.pk,
-                        )
+    active = (
+        MainExamProgress.objects.filter(user=request.user, is_active=True)
+        .order_by("-attempt_number", "-id")
+        .first()
+    )
+    if active:
+        return active
 
-                    new_username = generate_main_username()
-                    user.username = new_username
-                    user.save(update_fields=["username"])
-                    centre_user, _ = ensure_centre_user_account_for_pass(
-                        user=user,
-                        temp_user=temp_user,
-                        username=new_username,
-                    )
+    return _create_main_exam_attempt(
+        request.user, request.session.get("exam_questions", [])
+    )
 
-                main_email_send(centre_user)
-                sync_result = sync_qualified_user(temp_user)
-                if sync_result.success:
-                    messages.success(request, "Final exam passed and centre access synchronized.")
-                else:
-                    messages.warning(request, "Final exam passed. Centre access sync is queued for retry.")
-                return render(request, "web/exam/mainexam_congratulations.html", {"score": score_percentage})
-            except LocalCentreUserAccountError as exc:
-                logger.error(
-                    "Local CentreUserAccount creation failed user_id=%s candidate_id=%s error_type=%s",
-                    user.pk,
-                    getattr(temp_user, "pk", "unknown"),
-                    type(exc).__name__,
+
+def _grade_main_exam_attempt(attempt, submitted_answers):
+    question_ids = _attempt_question_ids(attempt)
+    questions = list(
+        MainExamQuestion.objects.filter(pk__in=question_ids)
+        .prefetch_related("options")
+        .order_by("pk")
+    )
+    correct_answers = 0
+    for question in questions:
+        selected_option_id = submitted_answers.get(f"question_{question.pk}")
+        if not selected_option_id:
+            continue
+        try:
+            selected_option_id = int(selected_option_id)
+        except (TypeError, ValueError):
+            continue
+        if MainExamOption.objects.filter(
+            pk=selected_option_id, question=question, is_correct=True
+        ).exists():
+            correct_answers += 1
+    return len(questions), correct_answers
+
+
+def _complete_passed_main_exam(user, attempt):
+    temp_user = None
+    try:
+        with transaction.atomic():
+            locked_user = get_user_model().objects.select_for_update().get(pk=user.pk)
+            temp_user = get_object_or_404(TemporaryUser, user=locked_user)
+            temp_user.main_exam_passed = True
+            temp_user.save(update_fields=["main_exam_passed"])
+
+            main_reg = MainExamRegistration.objects.filter(user=locked_user).first()
+            if main_reg is not None:
+                main_reg.is_mail_send = True
+                main_reg.is_passed = True
+                main_reg.save(update_fields=["is_mail_send", "is_passed"])
+            else:
+                logger.warning(
+                    "MainExamRegistration missing user_id=%s candidate_id=%s",
+                    locked_user.pk,
+                    temp_user.pk,
                 )
-                messages.error(
-                    request,
-                    "Exam passed, but local centre access could not be created. Please contact support.",
-                )
-                return render(
-                    request,
-                    "web/exam/mainexam_congratulations.html",
-                    {"score": score_percentage},
-                )
-            except Exception as exc:
-                logger.error(
-                    "Exam pass local account flow failed user_id=%s candidate_id=%s error_type=%s",
-                    user.pk,
-                    getattr(temp_user, "pk", "unknown"),
-                    type(exc).__name__,
-                )
+
+            new_username = generate_main_username()
+            locked_user.username = new_username
+            locked_user.save(update_fields=["username"])
+            centre_user, _ = ensure_centre_user_account_for_pass(
+                user=locked_user,
+                temp_user=temp_user,
+                username=new_username,
+            )
+
+        main_email_send(centre_user)
+        sync_result = sync_qualified_user(temp_user)
+        return {
+            "account": centre_user,
+            "sync_success": bool(getattr(sync_result, "success", False)),
+            "error": None,
+        }
+    except Exception as exc:
+        logger.error(
+            "Exam pass local account flow failed user_id=%s candidate_id=%s error_type=%s",
+            user.pk,
+            getattr(temp_user, "pk", "unknown"),
+            type(exc).__name__,
+        )
+        return {"account": None, "sync_success": False, "error": exc}
+
+
+def _finalize_main_exam_attempt(user, attempt_id, submitted_answers, closed_reason):
+    user_model = get_user_model()
+    with transaction.atomic():
+        locked_user = user_model.objects.select_for_update().get(pk=user.pk)
+        attempt = (
+            MainExamProgress.objects.select_for_update()
+            .filter(user=locked_user, attempt_id=attempt_id)
+            .first()
+        )
+        if attempt is None:
+            return {"missing": True}
+        if not attempt.is_active:
+            return {
+                "attempt": attempt,
+                "finalized_now": False,
+                "passed": attempt.status == "Passed",
+                "score": (
+                    (attempt.correct_answers / attempt.total_questions) * 100
+                    if attempt.total_questions
+                    else 0
+                ),
+                "correct_answers": attempt.correct_answers,
+                "total_questions": attempt.total_questions,
+            }
+
+        total_questions, correct_answers = _grade_main_exam_attempt(
+            attempt, submitted_answers
+        )
+        score = (correct_answers / total_questions) * 100 if total_questions else 0
+        passed = score >= MAIN_EXAM_PASSING_PERCENTAGE
+        now = timezone.now()
+        if attempt.deadline_at and now >= attempt.deadline_at:
+            closed_reason = "timeout"
+
+        attempt.total_questions = total_questions
+        attempt.correct_answers = correct_answers
+        attempt.status = (
+            "Passed" if passed else f"Failed Attempt {attempt.attempt_number}"
+        )
+        attempt.completed_at = now
+        attempt.is_active = False
+        attempt.closed_reason = closed_reason
+        attempt.save(
+            update_fields=[
+                "total_questions",
+                "correct_answers",
+                "status",
+                "completed_at",
+                "is_active",
+                "closed_reason",
+            ]
+        )
+        result = {
+            "attempt": attempt,
+            "finalized_now": True,
+            "passed": passed,
+            "score": score,
+            "correct_answers": correct_answers,
+            "total_questions": total_questions,
+        }
+
+    if result["finalized_now"] and result["passed"]:
+        result["pass_flow"] = _complete_passed_main_exam(user, result["attempt"])
+    return result
+
+
+def _repair_existing_passed_account(request):
+    temp_user = None
+    try:
+        temp_user = get_object_or_404(TemporaryUser, user=request.user)
+        with transaction.atomic():
+            ensure_centre_user_account_for_pass(
+                user=request.user,
+                temp_user=temp_user,
+                username=request.user.username,
+            )
+    except LocalCentreUserAccountError as exc:
+        logger.error(
+            "Local CentreUserAccount repair failed user_id=%s candidate_id=%s error_type=%s",
+            request.user.pk,
+            getattr(temp_user, "pk", "unknown"),
+            type(exc).__name__,
+        )
+        messages.error(
+            request,
+            "Your exam is already passed, but local centre access needs support review.",
+        )
+    except Exception as exc:
+        logger.error(
+            "Passed-exam local account repair failed user_id=%s error_type=%s",
+            request.user.pk,
+            type(exc).__name__,
+        )
+        messages.error(
+            request,
+            "Your exam is already passed, but local centre access needs support review.",
+        )
+    else:
+        messages.info(request, "You have already passed the exam.")
+
+
+def _main_exam_result_json(result):
+    if result.get("missing"):
+        return JsonResponse(
+            {"success": False, "message": "The exam attempt is no longer available."},
+            status=409,
+        )
+    attempt = result["attempt"]
+    return JsonResponse(
+        {
+            "success": True,
+            "score": result["score"],
+            "pass_exam": result["passed"],
+            "attempt_number": attempt.attempt_number,
+            "warning_count": attempt.warning_count,
+            "redirect_url": "/exam/dashboard/",
+            "already_finalized": not result["finalized_now"],
+            "closed_reason": attempt.closed_reason,
+        }
+    )
+
+
+def main_exam(request):
+    if not request.user.is_authenticated:
+        return redirect("exam:entrepreneur_userlogin")
+
+    passed_exists = MainExamProgress.objects.filter(
+        user=request.user, status="Passed"
+    ).exists()
+    if passed_exists:
+        if request.method == "POST":
+            _repair_existing_passed_account(request)
+        else:
+            messages.info(request, "You have already passed the exam.")
+        return redirect("exam:dashboard")
+
+    if request.method == "POST":
+        attempt = _get_or_create_main_exam_attempt(request)
+        if attempt is None:
+            messages.error(request, "You have reached the maximum number of attempts.")
+            return redirect("exam:dashboard")
+        result = _finalize_main_exam_attempt(
+            request.user, attempt.attempt_id, request.POST, "submitted"
+        )
+        if result.get("missing"):
+            messages.error(request, "The exam attempt is no longer available.")
+            return redirect("exam:dashboard")
+        if result["passed"]:
+            pass_flow = result.get("pass_flow", {})
+            if pass_flow.get("error"):
                 messages.error(
                     request,
                     "Exam passed, but local centre access could not be completed. Please contact support.",
                 )
-                return render(
-                    request,
-                    "web/exam/mainexam_congratulations.html",
-                    {"score": score_percentage},
+            elif pass_flow.get("sync_success"):
+                messages.success(
+                    request, "Final exam passed and centre access synchronized."
                 )
-        else:
-            remaining_attempts = MAX_ATTEMPTS - attempt_number
-            if remaining_attempts > 0:
-                messages.warning(request, f"You scored {score_percentage:.2f}%. {remaining_attempts} attempts left.")
             else:
-                messages.error(request, f"You scored {score_percentage:.2f}%. No attempts left.")
-            return redirect("exam:dashboard")
+                messages.warning(
+                    request,
+                    "Final exam passed. Centre access sync is queued for retry.",
+                )
+            return render(
+                request,
+                "web/exam/mainexam_congratulations.html",
+                {"score": result["score"]},
+            )
+        remaining = MAIN_EXAM_MAX_ATTEMPTS - result["attempt"].attempt_number
+        if remaining:
+            messages.warning(
+                request,
+                f"You scored {result['score']:.2f}%. {remaining} attempts left.",
+            )
+        else:
+            messages.error(
+                request,
+                f"You scored {result['score']:.2f}%. No attempts left.",
+            )
+        return redirect("exam:dashboard")
 
-    else:
-        previous_attempts = MainExamProgress.objects.filter(user=user).order_by("-attempt_number")
-        if previous_attempts.exists() and previous_attempts.first().status == "Passed":
-            messages.info(request, "You have already passed the exam.")
-            return redirect("exam:dashboard")
+    attempt = _get_or_create_main_exam_attempt(request)
+    if attempt is None:
+        messages.error(request, "You have reached the maximum number of attempts.")
+        return redirect("exam:dashboard")
+    if attempt.deadline_at and timezone.now() >= attempt.deadline_at:
+        _finalize_main_exam_attempt(
+            request.user, attempt.attempt_id, request.POST, "timeout"
+        )
+        messages.error(request, "Your exam time has expired.")
+        return redirect("exam:dashboard")
 
-        if previous_attempts.exists() and previous_attempts.first().attempt_number >= MAX_ATTEMPTS:
-            messages.error(request, "You have reached the maximum number of attempts.")
-            return redirect("exam:dashboard")
+    questions = list(
+        MainExamQuestion.objects.filter(pk__in=_attempt_question_ids(attempt))
+        .prefetch_related("options")
+        .order_by("pk")
+    )
+    request.session["exam_questions"] = _attempt_question_ids(attempt)
+    request.session["main_exam_attempt_id"] = str(attempt.attempt_id)
+    return render(
+        request,
+        "web/exam/main_exam.html",
+        {
+            "questions": questions,
+            "attempt": attempt,
+            "attempt_id": str(attempt.attempt_id),
+            "deadline_at": attempt.deadline_at,
+            "warning_count": attempt.warning_count,
+            "warning_reasons": attempt.warning_reasons or [],
+            "warning_reasons_json": json.dumps(attempt.warning_reasons or []),
+        },
+    )
 
-        all_questions = list(MainExamQuestion.objects.prefetch_related("options").all())
-        questions = random.sample(all_questions, min(50, len(all_questions)))
-        request.session["exam_questions"] = [q.id for q in questions]
 
-        return render(request, "web/exam/main_exam.html", {"questions": questions})
-
-
-@csrf_exempt
 def submit_exam(request):
-    if request.method == "POST":
-        user = request.user
-        submitted_answers = request.POST
+    if request.method != "POST":
+        return JsonResponse({"success": False, "message": "Invalid request method."}, status=400)
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "message": "Authentication required."}, status=401)
+    requested_attempt_id = _request_attempt_id(request)
+    attempt = (
+        MainExamProgress.objects.filter(
+            user=request.user, attempt_id=requested_attempt_id
+        ).first()
+        if requested_attempt_id
+        else None
+    )
+    attempt = attempt or _get_or_create_main_exam_attempt(request)
+    if attempt is None:
+        return JsonResponse(
+            {"success": False, "message": "You have reached the maximum number of attempts."},
+            status=400,
+        )
+    result = _finalize_main_exam_attempt(
+        request.user, attempt.attempt_id, request.POST, "submitted"
+    )
+    return _main_exam_result_json(result)
 
-        # Fetch all questions
-        questions = MainExamQuestion.objects.all()
-        total_questions = questions.count()
-        correct_answers_count = 0
 
-        # Evaluate answers
-        for question in questions:
-            selected_option_id = submitted_answers.get(f"question_{question.id}")
-            if selected_option_id:
-                try:
-                    selected_option = MainExamOption.objects.get(id=selected_option_id)
-                    if selected_option.is_correct:
-                        correct_answers_count += 1
-                except MainExamOption.DoesNotExist:
-                    pass  # Ignore invalid option selections
+def main_exam_warning(request):
+    if request.method != "POST":
+        return JsonResponse({"success": False, "message": "Invalid request method."}, status=400)
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "message": "Authentication required."}, status=401)
 
-        # Calculate score percentage
-        score_percentage = (correct_answers_count / total_questions) * 100 if total_questions else 0
-        passed = score_percentage >= 50  # Adjust passing score if needed
+    try:
+        data = json.loads(request.body.decode("utf-8")) if request.body else {}
+    except (TypeError, ValueError, UnicodeDecodeError):
+        data = request.POST
+    attempt_id = _request_attempt_id(request)
+    if not attempt_id:
+        try:
+            attempt_id = uuid.UUID(str(data.get("attempt_id")))
+        except (ValueError, AttributeError, TypeError):
+            attempt_id = None
+    warning_key = str(data.get("warning_key", "")).strip()
+    if not attempt_id or not warning_key:
+        return JsonResponse(
+            {"success": False, "message": "Attempt identity and warning key are required."},
+            status=400,
+        )
+    raw_reasons = data.get("reasons", [])
+    if isinstance(raw_reasons, str):
+        try:
+            raw_reasons = json.loads(raw_reasons)
+        except (TypeError, ValueError):
+            raw_reasons = [raw_reasons]
+    reasons = []
+    for reason in raw_reasons if isinstance(raw_reasons, list) else []:
+        reason = str(reason).strip()
+        if reason and reason not in reasons:
+            reasons.append(reason[:80])
+    try:
+        increment = 1 if int(data.get("increment", 1)) else 0
+    except (TypeError, ValueError):
+        increment = 1
 
-        # Fetch previous attempts
-        progress, created = MainExamProgress.objects.get_or_create(user=user, defaults={"attempt_number": 1})
-        
-        # Determine attempt number
-        attempt_number = progress.attempt_number if not created else 1
-        if not created:
-            attempt_number += 1
+    with transaction.atomic():
+        locked_user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        attempt = (
+            MainExamProgress.objects.select_for_update()
+            .filter(user=locked_user, attempt_id=attempt_id)
+            .first()
+        )
+        if attempt is None:
+            return JsonResponse({"success": False, "message": "Attempt not found."}, status=404)
 
-        if attempt_number > 3:
+        event_keys = list(attempt.warning_event_keys or [])
+        duplicate = warning_key in event_keys
+        if attempt.is_active and attempt.deadline_at and timezone.now() >= attempt.deadline_at:
+            attempt.status = f"Failed Attempt {attempt.attempt_number}"
+            attempt.is_active = False
+            attempt.closed_reason = "timeout"
+            attempt.completed_at = timezone.now()
+            attempt.save(update_fields=["status", "is_active", "closed_reason", "completed_at"])
             return JsonResponse(
-                {"success": False, "message": "You have reached the maximum number of attempts."},
-                status=400,
+                {
+                    "success": True,
+                    "duplicate": False,
+                    "active": False,
+                    "expired": True,
+                    "warning_count": attempt.warning_count,
+                    "warning_reasons": attempt.warning_reasons or [],
+                    "final_warning": False,
+                    "closed_reason": attempt.closed_reason,
+                }
+            )
+        if not duplicate and attempt.is_active:
+            event_keys.append(warning_key)
+            attempt.warning_event_keys = event_keys
+            saved_reasons = list(attempt.warning_reasons or [])
+            for reason in reasons:
+                if reason not in saved_reasons:
+                    saved_reasons.append(reason)
+            attempt.warning_reasons = saved_reasons
+            if increment:
+                attempt.warning_count = min(
+                    MAIN_EXAM_MAX_WARNINGS, attempt.warning_count + 1
+                )
+            if attempt.warning_count >= MAIN_EXAM_MAX_WARNINGS:
+                attempt.status = f"Failed Attempt {attempt.attempt_number}"
+                attempt.is_active = False
+                attempt.closed_reason = "warning_limit"
+                attempt.completed_at = timezone.now()
+            attempt.save(
+                update_fields=[
+                    "warning_event_keys",
+                    "warning_reasons",
+                    "warning_count",
+                    "status",
+                    "is_active",
+                    "closed_reason",
+                    "completed_at",
+                ]
             )
 
-        # Update progress correctly
-        progress.correct_answers = correct_answers_count
-        progress.total_questions = total_questions
-        progress.attempt_number = attempt_number  # Ensure attempt number is saved
-        
-        # Determine exam status
-        if passed:
-            progress.status = "Passed"
-        else:
-            progress.status = f"Failed Attempt {attempt_number}"
-
-        progress.completed_at = timezone.now()
-        progress.save()
-
+        final_warning = attempt.warning_count >= MAIN_EXAM_MAX_WARNINGS
         return JsonResponse(
             {
                 "success": True,
-                "score": score_percentage,
-                "pass_exam": passed,
-                "redirect_url": "/exam/congratulations/",
-            },
-            status=200,
+                "duplicate": duplicate,
+                "active": attempt.is_active,
+                "warning_count": attempt.warning_count,
+                "warning_reasons": attempt.warning_reasons or [],
+                "final_warning": final_warning,
+                "closed_reason": attempt.closed_reason,
+            }
         )
-
-    return JsonResponse({"success": False, "message": "Invalid request method."}, status=400)
 
 
 

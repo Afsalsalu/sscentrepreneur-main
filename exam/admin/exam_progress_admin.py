@@ -44,6 +44,8 @@ class MainExamProgressAdmin(admin.ModelAdmin):
             "Passed": "green",
             "Failed Attempt 1": "red",
             "Failed Attempt 2": "red",
+            "Failed Attempt 3": "red",
+            "In Progress": "blue",
             "Not Attempted": "gray",
         }
         color = status_colors.get(obj.status, "gray")

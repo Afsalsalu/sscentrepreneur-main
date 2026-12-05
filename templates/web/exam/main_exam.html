@@ -165,6 +165,65 @@
             border-radius: 5px;
             display: none;
         }
+
+        .monitor-diagnostics {
+            position: fixed;
+            z-index: 10000;
+            right: 12px;
+            bottom: 12px;
+            width: min(620px, calc(100vw - 24px));
+            max-height: 240px;
+            overflow: auto;
+            padding: 10px;
+            color: #d8f3dc;
+            background: rgba(0, 0, 0, 0.88);
+            border: 1px solid #6cbe7b;
+            border-radius: 4px;
+            font: 12px/1.35 monospace;
+            text-align: left;
+        }
+
+        .monitor-diagnostics-log {
+            max-height: 190px;
+            overflow: auto;
+            white-space: pre-wrap;
+        }
+
+        .monitoring-popup {
+            position: fixed;
+            inset: 0;
+            z-index: 10001;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            padding: 24px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.86);
+            text-align: center;
+        }
+
+        .monitoring-popup[hidden] {
+            display: none !important;
+        }
+
+        .monitoring-modal-card {
+            width: min(560px, calc(100vw - 40px));
+            padding: 30px;
+            border-radius: 12px;
+            background: #fff;
+            color: #1f2937;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+        }
+
+        .monitoring-modal-card h2 {
+            margin-bottom: 16px;
+        }
+
+        .monitoring-modal-count {
+            font-weight: 700;
+        }
     </style>
 </head>
 
@@ -182,8 +241,8 @@
                 the TEC certification.</p>
             <p>Passing Criteria: You must score at least 50% (25 correct answers out of 50) to successfully pass the
                 exam and receive your certification.</p>
-            <p>Exam Attempts: Each candidate is allowed only 2 attempts to clear the exam; failing both attempts will
-                require re-registration.</p>
+            <p>Exam Attempts: Each candidate is allowed up to 3 attempts to clear the exam; failing all three attempts
+                will end eligibility for this exam.</p>
             <p>Warnings & Disqualification: You are allowed a maximum of 3 warnings per attempt for violations such as
                 looking away from the screen, switching tabs, minimizing the exam window, or engaging in any suspicious
                 activity. Exceeding this limit will immediately end your attempt and mark it as failed.</p>
@@ -212,21 +271,39 @@
         Warning: {{ num_faces }} people detected! Ensure only one person is in front of the camera.
         {% endif %}
     </div>
-    <div id="video-preview-container">
-        <video id="video-preview" width="320" height="240" autoplay muted></video>
+    <div id="video-preview-container" style="display: none;">
+        <video id="video-preview" width="320" height="240" autoplay muted playsinline></video>
+        <div id="recording-status">Camera is waiting for verification...</div>
     </div>
-    <div id="recording-status">Camera is initializing...</div>
 
     <!-- Camera Permission Error Message -->
     <div id="camera-error-message" class="camera-error-message" style="position: absolute; top: 10%;">
         <p>Camera access denied. You cannot proceed without enabling the camera. Please click "OK" to retry.</p>
         <button id="retry-camera-btn" class="btn btn-danger">Retry Camera Access</button>
     </div>
-    <div id="camera-error-message" style="display: none; color: red; font-weight: bold;"></div>
+
+    <div id="monitor-diagnostics" class="monitor-diagnostics" hidden aria-live="polite">
+        <strong>MediaPipe diagnostic mode</strong>
+        <div id="monitor-diagnostics-log" class="monitor-diagnostics-log"></div>
+    </div>
+
+    <div id="monitoring-modal" class="monitoring-popup" hidden role="dialog" aria-modal="true"
+        aria-labelledby="monitoring-modal-title" aria-describedby="monitoring-modal-message">
+        <div class="monitoring-modal-card">
+            <h2 id="monitoring-modal-title">Exam monitoring message</h2>
+            <p id="monitoring-modal-message"></p>
+            <p id="monitoring-modal-count" class="monitoring-modal-count"></p>
+            <button id="monitoring-modal-action" type="button" class="btn btn-primary">OK / Continue Exam</button>
+        </div>
+    </div>
 
     <section class="exam-area section-padding" id="examSection" style="display: none;">
-        <form method="POST">
+        <form id="main-exam-form" method="POST" data-submit-url="{% url 'exam:submit_exam' %}"
+            data-warning-url="{% url 'exam:main_exam_warning' %}" data-attempt-id="{{ attempt_id }}"
+            data-warning-count="{{ warning_count }}" data-warning-reasons="{{ warning_reasons_json|escape }}"
+            data-deadline="{{ deadline_at|date:'c' }}">
             {% csrf_token %}
+            <input type="hidden" name="attempt_id" value="{{ attempt_id }}">
 
             <div class="container">
                 <div class="row">
@@ -276,11 +353,7 @@
                             <div class="button-parent" style=" gap: 5px; float: left; margin-left: 5px;">
                                 <button type="submit" id="submit-btn">Submit Main Exam</button>
                                 <p style="color: red;">Warning: Do not submit before attempting the maximum number of questions!</p>
-                                <div id="video-preview-container" style="display:none;">
-                                    <video id="video-preview" width="320" height="240" autoplay muted></video>
-                                </div>
-
-                                <div id="recording-status"></div>
+                                <div id="result"></div>
                             </div>
                         </div>
                     </div>
@@ -292,120 +365,8 @@
 
 
 
-    <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/face-api.js"></script>
-
-    <script src="{% static 'web/dashboard/assets/js/main-exam.js' %}"></script>
-    <!-- Add FaceAPI.js Library -->
-    <script defer src="https://cdn.jsdelivr.net/npm/face-api.js"></script>
-
-
-
-
-    <script>
-        let noFaceDetectedCount = 0;  // Counter for missed face detections
-        const MAX_NO_FACE_TIME = 10;   // Maximum allowed seconds without a face
-        const CHECK_INTERVAL = 10000;  // Check every 10 seconds (10000 ms)
-        const MIN_DETECTION_CONFIDENCE = 0.5; // Confidence threshold to prevent false detections
-
-        async function loadFaceAPI() {
-            const MODEL_URL = "/static/models/";  // Ensure models exist in this directory
-
-            try {
-                await Promise.all([
-                    faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-                    faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-                    faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
-                ]);
-                console.log("Face detection models loaded successfully!");
-            } catch (error) {
-                console.error("Error loading face detection models:", error);
-            }
-        }
-
-        async function startFaceDetection() {
-            const video = document.getElementById("video-preview");
-            const statusElement = document.getElementById("recording-status");
-            const submitButton = document.getElementById("submit-btn");
-
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-                video.srcObject = stream;
-                console.log("Camera is working!");
-            } catch (error) {
-                console.error("Camera access error:", error);
-                statusElement.innerText = "Camera access denied!";
-                return;
-            }
-
-            setInterval(async () => {
-                const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions());
-
-                if (detections.length === 0) {
-                    noFaceDetectedCount++;
-                    statusElement.innerText = `No face detected! (${noFaceDetectedCount * 10} sec without a face)`;
-
-                    if (noFaceDetectedCount >= MAX_NO_FACE_TIME / 10) {
-                        alert("No face detected for too long! Exam is blocked.");
-                        submitButton.disabled = false;
-                        statusElement.innerText = "Exam blocked due to no face detection!";
-                    }
-                } else {
-                    noFaceDetectedCount = 0;  // Reset counter when a face is detected
-                    statusElement.innerText = `Faces detected: ${detections.length}`;
-                }
-
-                if (detections.length > 1) {
-                    alert("More than one person detected! Exam is blocked.");
-                    submitButton.disabled = false;
-                    statusElement.innerText = "Exam blocked due to multiple people detected!";
-                }
-            }, CHECK_INTERVAL);
-        }
-
-        document.addEventListener("DOMContentLoaded", async function () {
-            await loadFaceAPI();
-            setTimeout(startFaceDetection, 1000);  // Ensures models are ready before detection
-        });
-    </script>
-
-
-<script>
-    if ('webkitSpeechRecognition' in window) {
-    const recognition = new webkitSpeechRecognition();
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
-
-    recognition.onstart = function () {
-        console.log("Speech detection started.");
-    };
-
-    recognition.onresult = function (event) {
-        console.log("Speech detected!", event);
-        alert("Speaking detected! Exam is blocked.");
-        document.getElementById("submit-btn").disabled = false;
-        document.getElementById("recording-status").innerText = "Exam blocked due to speech detection!";
-    };
-
-    recognition.onerror = function (event) {
-        console.error("Speech recognition error:", event);
-    };
-
-    recognition.onend = function () {
-        console.log("Speech detection stopped, restarting...");
-        setTimeout(() => recognition.start(), 1000); // Restart after a short delay
-    };
-
-    document.addEventListener("DOMContentLoaded", function () {
-        setTimeout(() => recognition.start(), 2000); // Start listening after page load
-    });
-} else {
-    console.error("Speech recognition is not supported in this browser.");
-}
-
-</script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
+    <script defer src="{% static 'web/dashboard/assets/js/main-exam.js' %}"></script>
 
 </body>
 

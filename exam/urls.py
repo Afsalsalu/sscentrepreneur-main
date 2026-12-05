@@ -27,6 +27,7 @@ urlpatterns = [
     path("take-exam/<int:exam_id>/", views.take_exam, name="take_exam"),
     path("main-exam/", views.main_exam, name="main_exam"),
     path("submit_exam/", views.submit_exam, name="submit_exam"),
+    path("main-exam/warning/", views.main_exam_warning, name="main_exam_warning"),
 
     # Certificate-related views - Protect these routes as they involve financial transactions
     path("certificate_payment/", views.certificate_payment, name="certificate_payment"),

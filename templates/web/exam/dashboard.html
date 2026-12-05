@@ -192,7 +192,7 @@
             <div class="container-fluid">
                 <div class="row">
                     <marquee behavior="" direction="">
-                        <p>Note:- The Candidates will get 5 attempts to appear for the final online examination.Those candidates who clear the final online exam successfully, will be eligible to do New SSC registration on <a href="https://entrepreneur.sscegov.com/">https://entrepreneur.sscegov.com/</a>  सूचना:- उम्मीदवारों को अंतिम ऑनलाइन परीक्षा में शामिल होने के लिए 5 मौके मिलेंगे। वे उम्मीदवार जो अंतिम ऑनलाइन परीक्षा सफलतापूर्वक उत्तीर्ण करते हैं, वे <a href="https://entrepreneur.sscegov.com/">https://entrepreneur.sscegov.com/</a> पर नया सीएससी पंजीकरण करने के पात्र होंगे।</p>
+                        <p>Note:- Candidates get 3 attempts to appear for the final online examination. Those who pass are eligible to do New SSC registration on <a href="https://entrepreneur.sscegov.com/">https://entrepreneur.sscegov.com/</a>.</p>
                     </marquee>
                   <!-- HTML (DOM) sourced data  Starts-->
                   <div class="col-sm-12">
@@ -237,11 +237,19 @@
                                                     {% endif %}
                                                 {% endif %}
                                             {% elif entry.status == 'Failed Attempt 1' %}
-                                                <span class="blue">Your 1st attempt failed. You have only 1 chance remaining. Better luck on the 2nd attempt!</span>
+                                                <span class="blue">Your 1st attempt failed. You have 2 chances remaining.</span>
                                             {% elif entry.status == 'Failed Attempt 2' %}
-                                                <span class="red">You have failed the exam twice. The exam is frozen, and no more chances are available. Sorry!</span>
+                                                <span class="blue">Your 2nd attempt failed. You have 1 chance remaining.</span>
+                                            {% elif entry.status == 'Failed Attempt 3' %}
+                                                <span class="red">You have failed the exam three times. No more attempts are available.</span>
+                                            {% elif entry.status == 'In Progress' %}
+                                                <span class="blue">Your exam is in progress.</span>
+                                                <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Continue Exam</a>
                                             {% else %}
                                                 <span class="blue">Exam not attempted. Please complete the assessment to take the exam.</span>
+                                            {% endif %}
+                                            {% if retry_exam and forloop.first %}
+                                                <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Retry Exam</a>
                                             {% endif %}
                                         </td>
                                     </tr>
@@ -249,6 +257,7 @@
                                 {% else %}
                                     <tr>
                                         <td colspan="1">Exam not attempted. Please complete the assessment and take the exam.</td>
+                                        <td><a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Start Exam</a></td>
                                     </tr>
                                 {% endif %}
                             </tbody>

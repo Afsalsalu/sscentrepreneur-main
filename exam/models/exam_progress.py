@@ -1,5 +1,7 @@
 # exam/models/tec_exam_progress.py
 
+import uuid
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -56,9 +58,11 @@ class TecExamProgress(models.Model):
 class MainExamProgress(models.Model):
     STATUS_CHOICES = [
         ("Not Attempted", "Not Attempted"),
+        ("In Progress", "In Progress"),
         ("Passed", "Passed"),
         ("Failed Attempt 1", "Failed Attempt 1"),
         ("Failed Attempt 2", "Failed Attempt 2"),
+        ("Failed Attempt 3", "Failed Attempt 3"),
     ]
 
     user = models.ForeignKey(
@@ -74,6 +78,14 @@ class MainExamProgress(models.Model):
     attempt_number = models.IntegerField(default=1)
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    attempt_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    assigned_question_ids = models.JSONField(default=list, blank=True)
+    deadline_at = models.DateTimeField(null=True, blank=True)
+    warning_count = models.PositiveSmallIntegerField(default=0)
+    warning_reasons = models.JSONField(default=list, blank=True)
+    warning_event_keys = models.JSONField(default=list, blank=True)
+    is_active = models.BooleanField(default=False)
+    closed_reason = models.CharField(max_length=40, blank=True, default="")
 
     def __str__(self):
         return f"{self.user.username} - Attempt {self.attempt_number} - {self.status}"
@@ -94,7 +106,7 @@ class MainExamProgress(models.Model):
         elif attempt_number == 2:
             self.status = "Failed Attempt 2"
         else:
-            self.status = "Failed Attempt 2"  # Handle additional attempts
+            self.status = "Failed Attempt 3"  # Handle the final permitted attempt
 
         self.completed_at = timezone.now()
         self.save()
