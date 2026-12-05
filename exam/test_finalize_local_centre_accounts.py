@@ -14,10 +14,17 @@ from web.models import CentreUserAccount
 
 
 class FinalizeLocalCentreAccountsCommandTests(TestCase):
-    def make_target(self, *, passed=True, account_username="old-account"):
+    def make_target(
+        self,
+        *,
+        passed=True,
+        account_username="old-account",
+        login_username=None,
+        tec_username=None,
+    ):
         sequence = TemporaryUser.objects.count() + 1
         user = get_user_model().objects.create_user(
-            username=f"login-{sequence}",
+            username=login_username or f"login-{sequence}",
             email=f"candidate-{sequence}@example.com",
             password="current-login-password",
         )
@@ -48,7 +55,7 @@ class FinalizeLocalCentreAccountsCommandTests(TestCase):
             )
         registration = MainExamRegistration.objects.create(
             user=user,
-            username=f"TEC-{sequence}",
+            username=tec_username or f"TEC-{sequence}",
             password="tec-password",
             mobile=candidate.mobile,
         )
@@ -280,3 +287,83 @@ class FinalizeLocalCentreAccountsCommandTests(TestCase):
         self.assertEqual(account.username, "login-1")
         self.assertTrue(MainExamProgress.objects.filter(user=user, status="Passed").exists())
         self.assertEqual(candidate.payment, True)
+
+    @patch(
+        "exam.management.commands.finalize_local_centre_accounts.generate_main_username",
+        return_value="987654321098",
+    )
+    def test_matching_tec_suffix_is_not_final_and_repeat_apply_reuses_result(
+        self, generate_username
+    ):
+        user, candidate, registration, account = self.make_target(
+            login_username="0000005002198",
+            account_username="0000005002198",
+            tec_username="TEC0000005002198",
+        )
+        output = StringIO()
+
+        call_command(
+            "finalize_local_centre_accounts",
+            "--pair",
+            self.pair(account, candidate, user),
+            stdout=output,
+        )
+
+        self.assertIn("current_username_tec_derived=True", output.getvalue())
+        self.assertIn(
+            "final_username='<generate_main_username on --apply>'",
+            output.getvalue(),
+        )
+        self.assertEqual(user.username, "0000005002198")
+        self.assertEqual(account.username, "0000005002198")
+        self.assertEqual(registration.username, "TEC0000005002198")
+
+        call_command(
+            "finalize_local_centre_accounts",
+            "--pair",
+            self.pair(account, candidate, user),
+            "--apply",
+        )
+        generate_username.assert_called_once_with()
+        user.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(user.username, "987654321098")
+        self.assertEqual(account.username, "987654321098")
+
+        generate_username.reset_mock()
+        call_command(
+            "finalize_local_centre_accounts",
+            "--pair",
+            self.pair(account, candidate, user),
+            "--apply",
+        )
+        generate_username.assert_not_called()
+        user.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(user.username, "987654321098")
+        self.assertEqual(account.username, "987654321098")
+
+    @patch(
+        "exam.management.commands.finalize_local_centre_accounts.generate_main_username",
+        return_value="TEC0000005002198",
+    )
+    def test_generated_tec_derived_username_is_rejected(self, generate_username):
+        user, candidate, _registration, account = self.make_target(
+            login_username="0000005002198",
+            account_username="0000005002198",
+            tec_username="TEC0000005002198",
+        )
+
+        with self.assertRaises(CommandError):
+            call_command(
+                "finalize_local_centre_accounts",
+                "--pair",
+                self.pair(account, candidate, user),
+                "--apply",
+            )
+
+        generate_username.assert_called_once_with()
+        user.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(user.username, "0000005002198")
+        self.assertEqual(account.username, "0000005002198")

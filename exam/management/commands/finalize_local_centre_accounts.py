@@ -96,6 +96,32 @@ class Command(BaseCommand):
             if len(values) != len(set(values)):
                 raise CommandError(f"Each {field_name.replace('_', ' ')} may appear only once.")
 
+    @staticmethod
+    def _is_tec_derived(username, tec_usernames):
+        """Return whether a username is a verified TEC username or its suffix."""
+        value = str(username or "").strip()
+        if not value:
+            return False
+        for tec_username in tec_usernames:
+            verified = str(tec_username or "").strip()
+            if not verified:
+                continue
+            if value == verified:
+                return True
+            if verified.startswith("TEC") and value == verified[3:]:
+                return True
+        return False
+
+    def _needs_new_username(self, record):
+        user_username = (record["user"].username or "").strip()
+        account_username = (record["account"].username or "").strip()
+        tec_usernames = [row[1] for row in record["registrations"]]
+        return (
+            not user_username
+            or user_username != account_username
+            or self._is_tec_derived(user_username, tec_usernames)
+        )
+
     def _verify_pair(self, pair, *, for_update=False):
         account_queryset = CentreUserAccount.objects.select_related("user")
         candidate_queryset = TemporaryUser.objects
@@ -225,8 +251,7 @@ class Command(BaseCommand):
         candidate = record["candidate"]
 
         current_user_username = (user.username or "").strip()
-        current_account_username = (account.username or "").strip()
-        if current_user_username and current_user_username == current_account_username:
+        if not self._needs_new_username(record):
             final_username = current_user_username
             generated = False
         else:
@@ -248,6 +273,13 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Generated username {final_username!r} already belongs to another "
                     "CentreUserAccount."
+                )
+            if self._is_tec_derived(
+                final_username, [row[1] for row in record["registrations"]]
+            ):
+                raise CommandError(
+                    f"Generated username {final_username!r} is derived from a verified "
+                    "TEC username."
                 )
 
         if user.username != final_username:
@@ -360,14 +392,18 @@ class Command(BaseCommand):
         final_username = record.get("final_username")
         planned_username = final_username or (
             user.username
-            if (user.username or "").strip() == (account.username or "").strip()
+            if not self._needs_new_username(record)
             else "<generate_main_username on --apply>"
+        )
+        tec_derived = self._is_tec_derived(
+            user.username, [row[1] for row in record["registrations"]]
         )
         self.stdout.write(
             f"{action}: account_id={pair.account_id} candidate_id={pair.candidate_id} "
             f"user_id={pair.user_id} links=verified passed_results={record['passed_count']} "
             f"current_login_username={user.username!r} "
             f"current_tec_usernames={tec_usernames!r} "
+            f"current_username_tec_derived={tec_derived} "
             f"final_username={planned_username!r} "
             f"sscegov_source_candidate_id={payload['source_candidate_id']} "
             f"sscegov_source_user_id={payload['source_user_id']} "
