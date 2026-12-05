@@ -86,6 +86,9 @@ def _account_values(user, temp_user, username):
         "mobile": mobile,
         "photo": temp_user.photo if temp_user.photo else None,
         "aadhaar_number": aadhaar_number,
+        # PAN is optional for exam registrations.  The production column is
+        # NOT NULL, so represent an absent PAN as a blank string on inserts.
+        "pan_card_number": "",
         "email": email,
         "state": state,
         "district": str(temp_user.district or "").strip() or None,

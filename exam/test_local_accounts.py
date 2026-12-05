@@ -53,6 +53,19 @@ class LocalCentreUserAccountTests(TestCase):
         self.assertEqual(account.another_name, "Parent")
         self.assertEqual(CentreUserAccount.objects.count(), 1)
 
+    def test_missing_pan_is_persisted_as_blank_for_not_null_column(self):
+        user, temp_user = self.make_candidate()
+
+        account, created = ensure_centre_user_account_for_pass(
+            user=user, temp_user=temp_user, username="centre-1"
+        )
+
+        self.assertTrue(created)
+        self.assertEqual(account.pan_card_number, "")
+        self.assertEqual(
+            CentreUserAccount.objects.get(pk=account.pk).pan_card_number, ""
+        )
+
     def test_repeated_pass_callback_is_idempotent(self):
         user, temp_user = self.make_candidate()
 
@@ -60,7 +73,8 @@ class LocalCentreUserAccountTests(TestCase):
             user=user, temp_user=temp_user, username="centre-1"
         )
         first.another_name = "Existing Parent"
-        first.save(update_fields=["another_name"])
+        first.pan_card_number = "ABCDE1234F"
+        first.save(update_fields=["another_name", "pan_card_number"])
         temp_user.another_name = None
         temp_user.save(update_fields=["another_name"])
         second, second_created = ensure_centre_user_account_for_pass(
@@ -73,6 +87,7 @@ class LocalCentreUserAccountTests(TestCase):
         self.assertEqual(CentreUserAccount.objects.count(), 1)
         self.assertEqual(second.username, "centre-1")
         self.assertEqual(second.another_name, "Existing Parent")
+        self.assertEqual(second.pan_card_number, "ABCDE1234F")
 
     def test_duplicate_user_does_not_create_second_account(self):
         user, temp_user = self.make_candidate()
