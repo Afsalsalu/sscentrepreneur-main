@@ -5,9 +5,37 @@ document.addEventListener('DOMContentLoaded', () => {
     const examForm = document.getElementById('examForm');
     const timerDisplay = document.getElementById('timer');
     const examFormElement = document.getElementById('examFormElement');
+    const assessmentsUrl = examFormElement
+        ? examFormElement.dataset.assessmentsUrl
+        : '';
     let timeLeft = 600; // 10 minutes in seconds
     let timerInterval;
-    const assessmentsUrl = "{% url 'exam:assessments' %}";
+    let completionStarted = false;
+    let navigationStarted = false;
+
+    function navigateToAssessments() {
+        if (completionStarted || navigationStarted || !assessmentsUrl) {
+            return;
+        }
+
+        navigationStarted = true;
+        exitFullScreen();
+        window.location.href = assessmentsUrl;
+    }
+
+    function submitExam() {
+        if (!examFormElement || completionStarted) {
+            return;
+        }
+
+        clearInterval(timerInterval);
+        if (typeof examFormElement.requestSubmit === 'function') {
+            examFormElement.requestSubmit();
+        } else {
+            completionStarted = true;
+            examFormElement.submit();
+        }
+    }
 
     // Function to start the exam
     function startExam(event) {
@@ -41,8 +69,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (timeLeft <= 0) {
             clearInterval(timerInterval);
             timerDisplay.textContent = '00:00';
-            alert('Exam time is over. Redirecting to the home page.');
-            window.location.href = assessmentsUrl;
+            alert('Exam time is over. Submitting your answers.');
+            submitExam();
             exitFullScreen();
         } else {
             timeLeft--;
@@ -76,24 +104,29 @@ document.addEventListener('DOMContentLoaded', () => {
     // Event listener for form submission
     if (examFormElement) {
         examFormElement.addEventListener('submit', (event) => {
+            if (completionStarted) {
+                event.preventDefault();
+                return;
+            }
+
+            completionStarted = true;
             clearInterval(timerInterval); // Stop the timer
         });
     }
 
     // Handle visibility changes
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') {
-            alert('You left the exam. Redirecting to the home page.');
-            exitFullScreen();
-            window.location.href = assessmentsUrl;
+        if (document.visibilityState === 'hidden' && !completionStarted) {
+            alert('You left the exam. Redirecting to the assessments page.');
+            navigateToAssessments();
         }
     });
 
     // Detect if full-screen is exited
     document.addEventListener('fullscreenchange', () => {
-        if (!document.fullscreenElement) {
-            alert('You exited full-screen mode. Redirecting to the home page.');
-            window.location.href = assessmentsUrl;
+        if (!document.fullscreenElement && !completionStarted && !navigationStarted) {
+            alert('You exited full-screen mode. Redirecting to the assessments page.');
+            navigateToAssessments();
         }
     });
 

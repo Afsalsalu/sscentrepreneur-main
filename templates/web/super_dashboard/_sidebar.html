@@ -1,0 +1,75 @@
+<aside class="super-sidebar" id="superSidebar" aria-label="Super User navigation">
+    <div class="super-sidebar__brand">
+        <a href="{% url 'web:super_dashboard' %}" class="super-brand" aria-label="Super User Dashboard home">
+            <span class="super-brand__mark"><i data-lucide="sparkles"></i></span>
+            <span class="super-brand__copy"><strong>SSC</strong><small>Command Centre</small></span>
+        </a>
+        <button type="button" class="super-sidebar__collapse" data-sidebar-collapse aria-label="Collapse sidebar"><i data-lucide="panel-left-close"></i></button>
+    </div>
+
+    <div class="super-sidebar__scroll">
+        <p class="super-nav__eyebrow">Workspace</p>
+        <nav class="super-nav">
+            <a href="{% url 'web:super_dashboard' %}" class="super-nav__link {% if active_nav == 'overview' or not active_nav %}is-active{% endif %}"><i data-lucide="layout-dashboard"></i><span>Overview</span></a>
+            <a href="{% url 'web:super_activity' %}" class="super-nav__link {% if active_nav == 'activity' %}is-active{% endif %}"><i data-lucide="activity"></i><span>Platform activity</span></a>
+        </nav>
+
+        <p class="super-nav__eyebrow">Operations</p>
+        <nav class="super-nav">
+            <details class="super-nav__group" {% if active_nav == 'centres' %}open{% endif %}>
+                <summary><i data-lucide="building-2"></i><span>Centre management</span><i data-lucide="chevron-down" class="super-nav__chevron"></i></summary>
+                <a class="{% if request.resolver_match.url_name == 'super_centres' %}is-active{% endif %}" href="{% url 'web:super_centres' %}">All centres</a>
+                <a class="{% if request.resolver_match.url_name == 'super_centres_active' %}is-active{% endif %}" href="{% url 'web:super_centres_active' %}">Active centres</a>
+                <a class="{% if request.resolver_match.url_name == 'super_centres_inactive' %}is-active{% endif %}" href="{% url 'web:super_centres_inactive' %}">Inactive centres</a>
+                <a class="{% if request.resolver_match.url_name == 'super_centres_pending' %}is-active{% endif %}" href="{% url 'web:super_centres_pending' %}">Pending / newly registered</a>
+            </details>
+            <details class="super-nav__group" {% if active_nav == 'exam_operations' or active_nav == 'exam_candidates' or active_nav == 'validation' or active_nav == 'progress' or active_nav == 'question_bank' or active_nav == 'resources' or active_nav == 'exam_payments' or active_nav == 'locations' or active_nav == 'exams' %}open{% endif %}>
+                <summary><i data-lucide="graduation-cap"></i><span>Exam operations</span><i data-lucide="chevron-down" class="super-nav__chevron"></i></summary>
+                <div class="super-nav__subheading">Candidates</div>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_candidates' or request.resolver_match.url_name == 'super_exam_registrations' %}is-active{% endif %}" href="{% url 'web:super_exam_candidates' %}">Registered candidates</a>
+                <a class="{% if request.resolver_match.url_name == 'super_temporary_candidates' %}is-active{% endif %}" href="{% url 'web:super_temporary_candidates' %}">Temporary candidates</a>
+                <div class="super-nav__subheading">Validation centre</div>
+                <a class="{% if request.resolver_match.url_name == 'super_document_validations' or request.resolver_match.url_name == 'super_exam_documents' %}is-active{% endif %}" href="{% url 'web:super_document_validations' %}">Document validations</a>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_validations' %}is-active{% endif %}" href="{% url 'web:super_exam_validations' %}">Exam validations</a>
+                <div class="super-nav__subheading">Exam progress</div>
+                <a class="{% if request.resolver_match.url_name == 'super_main_progress' or request.resolver_match.url_name == 'super_main_exam' %}is-active{% endif %}" href="{% url 'web:super_main_progress' %}">Main exam progress</a>
+                <a class="{% if request.resolver_match.url_name == 'super_tec_progress' %}is-active{% endif %}" href="{% url 'web:super_tec_progress' %}">TEC exam progress</a>
+                <div class="super-nav__subheading">Question bank</div>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_categories' or request.resolver_match.url_name == 'super_exam_category_add' or request.resolver_match.url_name == 'super_exam_category_edit' %}is-active{% endif %}" href="{% url 'web:super_exam_categories' %}">Exam categories</a>
+                <a class="{% if request.resolver_match.url_name == 'super_questions' or request.resolver_match.url_name == 'super_question_add' or request.resolver_match.url_name == 'super_question_edit' %}is-active{% endif %}" href="{% url 'web:super_questions' %}">TEC questions</a>
+                <a class="{% if request.resolver_match.url_name == 'super_main_questions' or request.resolver_match.url_name == 'super_main_question_add' or request.resolver_match.url_name == 'super_main_question_edit' %}is-active{% endif %}" href="{% url 'web:super_main_questions' %}">Main exam questions</a>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_resources' or request.resolver_match.url_name == 'super_resource_add' or request.resolver_match.url_name == 'super_resource_edit' %}is-active{% endif %}" href="{% url 'web:super_exam_resources' %}">Learning resources</a>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_tutorials' or request.resolver_match.url_name == 'super_exam_tutorial_add' or request.resolver_match.url_name == 'super_exam_tutorial_edit' %}is-active{% endif %}" href="{% url 'web:super_exam_tutorials' %}">Exam Tutorials</a>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_payments' %}is-active{% endif %}" href="{% url 'web:super_exam_payments' %}">Exam payments</a>
+                <div class="super-nav__subheading">Registration locations</div>
+                <a class="{% if request.resolver_match.url_name == 'super_registration_states' or request.resolver_match.url_name == 'super_registration_state_add' or request.resolver_match.url_name == 'super_registration_state_edit' %}is-active{% endif %}" href="{% url 'web:super_registration_states' %}">States</a>
+                <a class="{% if request.resolver_match.url_name == 'super_registration_districts' or request.resolver_match.url_name == 'super_registration_district_add' or request.resolver_match.url_name == 'super_registration_district_edit' %}is-active{% endif %}" href="{% url 'web:super_registration_districts' %}">Districts</a>
+                <a class="{% if request.resolver_match.url_name == 'super_registration_panchayats' or request.resolver_match.url_name == 'super_registration_panchayat_add' or request.resolver_match.url_name == 'super_registration_panchayat_edit' %}is-active{% endif %}" href="{% url 'web:super_registration_panchayats' %}">Panchayats</a>
+            </details>
+            <details class="super-nav__group" {% if active_nav == 'payments' %}open{% endif %}>
+                <summary><i data-lucide="wallet-cards"></i><span>Payments &amp; revenue</span><i data-lucide="chevron-down" class="super-nav__chevron"></i></summary>
+                <a class="{% if request.resolver_match.url_name == 'super_registration_payments' %}is-active{% endif %}" href="{% url 'web:super_registration_payments' %}">Registration payments</a>
+                <a class="{% if request.resolver_match.url_name == 'super_certificate_payments' %}is-active{% endif %}" href="{% url 'web:super_certificate_payments' %}">Certificate payments</a>
+                <a class="{% if request.resolver_match.url_name == 'super_wallet_transactions' %}is-active{% endif %}" href="{% url 'web:super_wallet_transactions' %}">Wallet / transactions</a>
+            </details>
+            <a href="{% url 'web:super_states' %}" class="super-nav__link {% if active_nav == 'states' %}is-active{% endif %}"><i data-lucide="map"></i><span>States &amp; districts</span></a>
+            <details class="super-nav__group" {% if active_nav == 'content' %}open{% endif %}>
+                <summary><i data-lucide="library-big"></i><span>Services &amp; content</span><i data-lucide="chevron-down" class="super-nav__chevron"></i></summary>
+                <a class="{% if request.resolver_match.url_name == 'super_services' %}is-active{% endif %}" href="{% url 'web:super_services' %}">Services</a>
+                <a class="{% if request.resolver_match.url_name == 'super_downloads' %}is-active{% endif %}" href="{% url 'web:super_downloads' %}">Downloads / forms</a>
+                <a class="{% if request.resolver_match.url_name == 'super_online_classes' %}is-active{% endif %}" href="{% url 'web:super_online_classes' %}">Online classes</a>
+                <a class="{% if request.resolver_match.url_name == 'super_announcements' %}is-active{% endif %}" href="{% url 'web:super_announcements' %}">Announcements</a>
+            </details>
+            <a href="{% url 'web:super_reports' %}" class="super-nav__link {% if active_nav == 'reports' %}is-active{% endif %}"><i data-lucide="bar-chart-3"></i><span>Reports</span></a>
+            <a href="{% url 'web:super_integrations' %}" class="super-nav__link {% if active_nav == 'integrations' %}is-active{% endif %}"><i data-lucide="refresh-cw"></i><span>Integration &amp; sync</span></a>
+        </nav>
+
+        <p class="super-nav__eyebrow">Administration</p>
+        <nav class="super-nav">
+            <a href="{% url 'web:super_settings' %}" class="super-nav__link {% if active_nav == 'settings' %}is-active{% endif %}"><i data-lucide="settings-2"></i><span>System settings</span></a>
+            <a href="{% url 'admin:index' %}" class="super-nav__link"><i data-lucide="shield-check"></i><span>Open Django admin</span><i data-lucide="arrow-up-right" class="super-nav__external"></i></a>
+        </nav>
+    </div>
+
+    <div class="super-sidebar__footer"><span class="super-sidebar__status-dot"></span><span><strong>Production</strong><small>SS Centrepreneur</small></span></div>
+</aside>

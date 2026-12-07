@@ -38,7 +38,8 @@ from django.http import Http404, HttpResponseBadRequest
 from django.template.loader import render_to_string
 from django.utils.decorators import method_decorator
 from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
+from django.utils.http import (url_has_allowed_host_and_scheme,
+                               urlsafe_base64_encode)
 # CRUD operations
 from django.views.generic import (CreateView, DeleteView, DetailView, ListView,
                                   TemplateView, UpdateView)
@@ -165,7 +166,14 @@ def login_view(request):
 
                     # Redirect based on user type
                     if user.is_superuser:
-                        return redirect("web:admin_dashboard")
+                        next_url = request.POST.get("next") or request.GET.get("next")
+                        if next_url and url_has_allowed_host_and_scheme(
+                            url=next_url,
+                            allowed_hosts={request.get_host()},
+                            require_https=request.is_secure(),
+                        ):
+                            return redirect(next_url)
+                        return redirect("web:super_dashboard")
                     elif user.usertype == "centre":
                         return redirect("web:centre_dashboard")
                     elif user.usertype == "Employee":
@@ -303,20 +311,30 @@ def notfound(request, exception=None):
 
 
 from web.models import YouTubeVideo
-from django.utils.safestring import mark_safe
 
 def index(request):
     home_services = HomeService.objects.all()
     blogs = AboutBlog.objects.all()
     logos = HomeLogoBrand.objects.all()
-    videos = YouTubeVideo.objects.all()
-    videos_data = [{"embed_url": video.embed_url(), "description": video.description} for video in videos]
+    videos_data = []
+    for video in YouTubeVideo.objects.filter(is_published=True).order_by(
+        "display_order", "pk"
+    ):
+        if not video.video_id():
+            continue
+        videos_data.append(
+            {
+                "title": video.description,
+                "embed_url": video.embed_url(),
+                "watch_url": video.watch_url(),
+                "thumbnail_url": video.thumbnail_url(),
+            }
+        )
     context = {
         "blogs": blogs,
         "home_services": home_services,
         "logos": logos,
-        'videos': videos,
-        "videos": mark_safe(json.dumps(videos_data))
+        "videos": videos_data,
     }
     return render(request, "web/home/index.html", context)
 

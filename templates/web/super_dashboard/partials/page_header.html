@@ -1,0 +1,9 @@
+<section class="super-page-heading">
+    <div>
+        <p class="super-section-kicker">{{ page_kicker|default:"Command centre" }}</p>
+        <h2>{{ page_title|default:"Super User Dashboard" }}</h2>
+        <p>{{ page_description|default:"Secure platform management workspace." }}</p>
+        {% if breadcrumbs %}<nav class="super-breadcrumbs" aria-label="Breadcrumb">{% for crumb in breadcrumbs %}{% if crumb.url %}<a href="{{ crumb.url }}">{{ crumb.label }}</a><i data-lucide="chevron-right"></i>{% else %}<span aria-current="page">{{ crumb.label }}</span>{% endif %}{% endfor %}</nav>{% endif %}
+    </div>
+    {% if page_actions %}<div class="super-page-heading__actions">{% for action in page_actions %}<a href="{{ action.url }}" class="super-button super-button--{{ action.tone|default:'secondary' }}"><i data-lucide="{{ action.icon|default:'arrow-up-right' }}"></i>{{ action.label }}</a>{% endfor %}</div>{% endif %}
+</section>

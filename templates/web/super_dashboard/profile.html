@@ -1,0 +1,17 @@
+{% extends "web/super_dashboard/base.html" %}
+
+{% block content %}
+<section class="super-account-card super-account-card--workspace">
+    <span class="super-user-avatar super-account-card__avatar">{{ request.user.username|slice:":1"|upper }}</span>
+    <p class="super-section-kicker">Account</p>
+    <h1>My profile</h1>
+    <p class="super-muted">Your secure superuser account details.</p>
+    <dl class="super-account-details">
+        <div><dt>Username</dt><dd>{{ request.user.username }}</dd></div>
+        <div><dt>Email</dt><dd>{{ request.user.email|default:"Not set" }}</dd></div>
+        <div><dt>Role</dt><dd>Super user</dd></div>
+        <div><dt>Last login</dt><dd>{{ request.user.last_login|date:"d M Y, h:i A"|default:"Not available" }} IST</dd></div>
+    </dl>
+    <a href="{% url 'web:super_change_password' %}" class="super-button super-button--primary">Change password <i data-lucide="key-round"></i></a>
+</section>
+{% endblock %}

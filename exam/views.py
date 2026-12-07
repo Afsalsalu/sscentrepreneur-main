@@ -2199,14 +2199,44 @@ def tec_passed_email_send(user_registration):
 
 
 def main_exam_login(request):
-    if request.method == 'POST':
-        username = request.POST.get('username')
-        password = request.POST.get('password')
+    username = ""
+    errors = {}
 
-        user_now = MainExamRegistration.objects.get(username=username)
-        if user_now.password == password:
-            return redirect('exam:document_validation')
-    return render(request,"web/exam/main_exam_login.html")
+    if request.method == 'POST':
+        username = request.POST.get('username', '')
+        password = request.POST.get('password', '')
+        lookup_username = username.strip()
+
+        if not lookup_username:
+            errors['username'] = 'Enter your Main Exam username.'
+        if not password:
+            errors['password'] = 'Enter your Main Exam password.'
+
+        if not errors:
+            if not request.user.is_authenticated:
+                errors['username'] = (
+                    'Incorrect Main Exam username or password'
+                )
+            else:
+                user_now = (
+                    MainExamRegistration.objects
+                    .filter(user=request.user, username=lookup_username)
+                    .first()
+                )
+                if user_now is None:
+                    errors['username'] = (
+                        'This username does not match your Main Exam registration.'
+                    )
+                elif user_now.password != password:
+                    errors['password'] = 'Incorrect Main Exam password.'
+                else:
+                    return redirect('exam:document_validation')
+
+    return render(
+        request,
+        "web/exam/main_exam_login.html",
+        {"username": username, "errors": errors},
+    )
 
 def congratulations_view(request):
     return render(request, "web/exam/mainexam_congratulations.html")

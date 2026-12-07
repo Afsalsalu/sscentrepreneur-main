@@ -1,0 +1,22 @@
+{% load super_dashboard_tags %}
+<div class="super-table-wrap super-table-wrap--data">
+    <table class="super-table super-data-table">
+        <thead><tr>{% for column in columns %}<th>{{ column.label }}</th>{% endfor %}<th><span class="sr-only">Action</span></th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+            <tr class="super-data-row">
+                {% for column in columns %}
+                    <td data-label="{{ column.label }}">
+                    {% if column.key == 'status' %}<span class="super-status super-status--{{ row.status_tone|default:'muted' }}"><i data-lucide="circle"></i>{{ row|get_item:column.key }}</span>
+                    {% elif column.key == 'name' and row.url %}<a href="{{ row.url }}" class="super-table__primary">{{ row|get_item:column.key }}</a>
+                    {% else %}{{ row|get_item:column.key|default:'—' }}{% endif %}
+                    </td>
+                {% endfor %}
+                <td data-label="Action"><a href="{{ row.url|default:'#' }}" class="super-button super-button--mini">View <i data-lucide="arrow-up-right"></i></a></td>
+            </tr>
+        {% empty %}
+            <tr><td colspan="{{ columns|length|add:'1' }}"><div class="super-empty-state"><span class="super-empty-state__icon"><i data-lucide="inbox"></i></span><strong>No records are available yet</strong><p>Try adjusting the filters or check back when new records are created.</p></div></td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

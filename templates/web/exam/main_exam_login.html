@@ -111,17 +111,23 @@
             {% csrf_token %}
             <div class="row">
                 <div class="col-md-12">
-                    <div class="form-group">
+                    <div class="form-group{% if errors.username %} has-error{% endif %}">
                         <label for="username">TEC Certificate Number :</label>
-                        <input type="text" name="username" id="username"  class="form-control" required>
+                        <input type="text" name="username" id="username" class="form-control" value="{{ username }}" {% if errors.username %}aria-invalid="true"{% endif %} required>
+                        {% if errors.username %}
+                        <div class="text-danger mt-1" role="alert">{{ errors.username }}</div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
             <div class="row">
                 <div class="col-md-12">
-                    <div class="form-group">
+                    <div class="form-group{% if errors.password %} has-error{% endif %}">
                         <label for="password">Password :</label>
-                        <input type="password" name="password" id="password"  class="form-control" required>
+                        <input type="password" name="password" id="password" class="form-control" {% if errors.password %}aria-invalid="true"{% endif %} required>
+                        {% if errors.password %}
+                        <div class="text-danger mt-1" role="alert">{{ errors.password }}</div>
+                        {% endif %}
                     </div>
                 </div>
             </div>

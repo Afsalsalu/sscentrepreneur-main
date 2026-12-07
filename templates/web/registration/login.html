@@ -18,7 +18,7 @@
                 
             <input style="    background-color: #008CBA; color: wheat;width: 20%;height: 5vh; margin-bottom: 15px; cursor: pointer;   outline: none;   background-image: linear-gradient(#3D94D9, #0067B9);border-color: #006DBC;outline: none " type="submit" class="btn btn-primary btn-block text-uppercase mb-2 rounded-pill shadow-sm" value="{% trans 'Log in' %}" />
             
-            <input type="hidden" name="next" value="{{ next }}" />
+            <input type="hidden" name="next" value="{{ request.GET.next }}" />
           </form>
 
           {% if form.errors %}

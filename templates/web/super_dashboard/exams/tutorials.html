@@ -1,0 +1,71 @@
+{% extends "web/super_dashboard/base.html" %}
+
+{% block content %}
+<section class="super-card">
+    <div class="super-card__header">
+        <div>
+            <h3>Exam Tutorials</h3>
+            <p>Only published tutorials appear in the public TEC homepage.</p>
+        </div>
+    </div>
+    <div class="super-table-wrap super-table-wrap--data">
+        <table class="super-table super-data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Thumbnail</th>
+                    <th scope="col">Title</th>
+                    <th scope="col">Display order</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tutorial in tutorials %}
+                <tr class="super-data-row">
+                    <td data-label="Thumbnail">
+                        <a href="{{ tutorial.watch_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open {{ tutorial.description }} on YouTube">
+                            <span class="super-tutorial-thumb-wrap">
+                                <img class="super-tutorial-thumb" src="{{ tutorial.thumbnail_url }}" alt="" loading="lazy" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">
+                                <span class="super-tutorial-thumb super-tutorial-thumb--fallback" hidden aria-hidden="true">Unavailable</span>
+                            </span>
+                        </a>
+                    </td>
+                    <td data-label="Title">
+                        <div class="super-table__primary">{{ tutorial.description }}</div>
+                        <small>{{ tutorial.watch_url }}</small>
+                    </td>
+                    <td data-label="Display order">{{ tutorial.display_order }}</td>
+                    <td data-label="Status">
+                        <span class="super-status super-status--{% if tutorial.is_published %}success{% else %}muted{% endif %}">
+                            {% if tutorial.is_published %}Published{% else %}Draft{% endif %}
+                        </span>
+                    </td>
+                    <td data-label="Actions">
+                        <div class="super-tutorial-actions">
+                            <a class="super-button super-button--mini super-button--secondary" href="{% url 'web:super_exam_tutorial_edit' tutorial.pk %}">Edit</a>
+                            <form method="post" action="{% url 'web:super_exam_tutorial_toggle' tutorial.pk %}">
+                                {% csrf_token %}
+                                <button class="super-button super-button--mini super-button--ghost" type="submit">{% if tutorial.is_published %}Unpublish{% else %}Publish{% endif %}</button>
+                            </form>
+                            <form method="post" action="{% url 'web:super_exam_tutorial_delete' tutorial.pk %}" onsubmit="return window.confirm('Delete this tutorial?');">
+                                {% csrf_token %}
+                                <button class="super-button super-button--mini super-button--danger" type="submit">Delete</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5">
+                        <div class="super-empty-state">
+                            <strong>No tutorials yet</strong>
+                            <span>Add a YouTube tutorial to publish it on the TEC homepage.</span>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

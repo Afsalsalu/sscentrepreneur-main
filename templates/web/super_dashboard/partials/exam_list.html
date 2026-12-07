@@ -1,0 +1,70 @@
+{% load super_dashboard_tags %}
+{% if summary_cards %}
+<section class="super-kpi-grid super-kpi-grid--compact">
+    {% for card in summary_cards %}
+    <div class="super-kpi-card super-kpi-card--{{ card.tone }}">
+        <div class="super-kpi-card__top"><span class="super-icon-tile super-icon-tile--{{ card.tone }}"><i data-lucide="{{ card.icon }}"></i></span></div>
+        <p>{{ card.label }}</p><strong>{{ card.value }}</strong>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+<section class="super-card super-list-card">
+    <form method="get" class="super-list-filters">
+        {% for field in filters %}
+            <label class="super-field {% if field.kind == 'search' %}super-field--search{% endif %}">
+                <span>{{ field.label }}</span>
+                {% if field.kind == 'select' %}
+                    <select name="{{ field.name }}">
+                        {% for option in field.options %}<option value="{{ option.value }}" {% if option.value == field.value %}selected{% endif %}>{{ option.label }}</option>{% endfor %}
+                    </select>
+                {% elif field.kind == 'date' %}
+                    <input type="date" name="{{ field.name }}" value="{{ field.value }}">
+                {% else %}
+                    <input type="search" name="{{ field.name }}" value="{{ field.value }}" placeholder="{{ field.placeholder }}">
+                {% endif %}
+            </label>
+        {% endfor %}
+        <div class="super-list-filters__actions">
+            <button class="super-button super-button--primary" type="submit"><i data-lucide="filter"></i>Apply</button>
+            <a href="{{ reset_url }}" class="super-button super-button--ghost">Reset</a>
+        </div>
+    </form>
+</section>
+<section class="super-card super-list-card">
+    <div class="super-card__header">
+        <div><p class="super-section-kicker">{{ page_kicker }}</p><h3>{{ table_title }}</h3><p>{{ table_description }}</p></div>
+        <span class="super-count-pill">{{ list_count }} result{{ list_count|pluralize }}</span>
+    </div>
+    <div class="super-table-wrap super-table-wrap--data">
+        <table class="super-table super-data-table">
+            <thead><tr>{% for column in columns %}<th>{{ column.label }}</th>{% endfor %}<th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+            {% for row in rows %}
+                <tr class="super-data-row">
+                    {% for column in columns %}
+                        <td data-label="{{ column.label }}">
+                            {% if column.key == 'status' %}
+                                <span class="super-status super-status--{{ row.status_tone|default:'muted' }}"><i data-lucide="circle"></i>{{ row|get_item:column.key }}</span>
+                            {% elif column.key == 'name' and row.url %}
+                                <a href="{{ row.url }}" class="super-table__primary">{{ row|get_item:column.key }}</a>
+                            {% elif column.key == 'file' and row.file_url %}
+                                <a href="{{ row.file_url }}" class="super-table__primary" target="_blank" rel="noopener">{{ row|get_item:column.key }}</a>
+                            {% else %}
+                                {{ row|get_item:column.key|default:'—' }}
+                            {% endif %}
+                        </td>
+                    {% endfor %}
+                    <td data-label="Action">
+                        {% if row.edit_url %}<a href="{{ row.edit_url }}" class="super-button super-button--mini">Edit <i data-lucide="pencil"></i></a>{% elif row.url %}<a href="{{ row.url }}" class="super-button super-button--mini">View <i data-lucide="arrow-up-right"></i></a>{% endif %}
+                        {% if row.delete_url %}<form method="post" action="{{ row.delete_url }}" class="super-inline-form" onsubmit="return confirm('Delete this record? This cannot be undone.');">{% csrf_token %}<button type="submit" class="super-button super-button--mini super-button--danger">Delete</button></form>{% endif %}
+                    </td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="{{ columns|length|add:'1' }}"><div class="super-empty-state"><span class="super-empty-state__icon"><i data-lucide="inbox"></i></span><strong>{{ empty_title }}</strong><p>{{ empty_description }}</p></div></td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include "web/super_dashboard/partials/pagination.html" %}
+</section>

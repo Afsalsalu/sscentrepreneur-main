@@ -1,0 +1,6 @@
+{% extends "web/super_dashboard/base.html" %}
+
+{% block content %}
+<section class="super-card super-notice-card"><span class="super-icon-tile super-icon-tile--amber"><i data-lucide="info"></i></span><div><strong>Wallet model availability</strong><p>{{ wallet_note }}</p></div></section>
+<section class="super-card super-list-card"><div class="super-card__header"><div><p class="super-section-kicker">Wallet records</p><h3>Available balances</h3><p>{{ list_count }} wallet record{{ list_count|pluralize }} are stored by the current model.</p></div><span class="super-count-pill">{{ list_count }} results</span></div><div class="super-table-wrap super-table-wrap--data"><table class="super-table super-data-table"><thead><tr><th>Record</th><th>Amount</th></tr></thead><tbody>{% for row in rows %}<tr class="super-data-row"><td data-label="Record">{{ row.identifier }}</td><td data-label="Amount">{{ row.amount }}</td></tr>{% empty %}<tr><td colspan="2"><div class="super-empty-state"><span class="super-empty-state__icon"><i data-lucide="wallet-cards"></i></span><strong>No wallet records are available yet</strong><p>The current wallet model has no records to display.</p></div></td></tr>{% endfor %}</tbody></table></div>{% include "web/super_dashboard/partials/pagination.html" %}</section>
+{% endblock %}

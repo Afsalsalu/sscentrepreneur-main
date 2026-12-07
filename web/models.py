@@ -412,6 +412,19 @@ class CentreUserAccount(models.Model):
     is_approved = models.BooleanField(default=False)
     is_olduser = models.BooleanField(default=False)
     another_name = models.CharField(max_length=1025, default='-', blank=True)
+    source_system = models.CharField(max_length=64, default="", blank=True, db_index=True)
+    source_user_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    source_candidate_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    exam_status = models.CharField(max_length=32, default="", blank=True)
+    exam_completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("source_system", "source_candidate_id"),
+                name="web_centre_source_candidate_uniq",
+            ),
+        ]
 
     def __str__(self):
         return self.owner_centre
@@ -1014,19 +1027,68 @@ class Ledger(models.Model):
 
 
 import re
+from urllib.parse import parse_qs, urlparse
 class YouTubeVideo(models.Model):
     url = models.URLField()  # Stores the YouTube link with validation
     description = models.TextField()
+    display_order = models.PositiveIntegerField(default=0)
+    is_published = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ("display_order", "pk")
+
+    @staticmethod
+    def extract_video_id(value):
+        """Return the YouTube video ID for supported public URL formats."""
+        if not value:
+            return None
+
+        try:
+            parsed = urlparse(value.strip())
+        except ValueError:
+            return None
+
+        host = parsed.netloc.lower().split(":", 1)[0]
+        video_id = None
+
+        if host == "youtu.be":
+            video_id = parsed.path.strip("/").split("/", 1)[0]
+        elif host in {
+            "youtube.com",
+            "www.youtube.com",
+            "m.youtube.com",
+            "youtube-nocookie.com",
+            "www.youtube-nocookie.com",
+        }:
+            if parsed.path.rstrip("/") == "/watch":
+                video_id = parse_qs(parsed.query).get("v", [None])[0]
+            else:
+                match = re.match(
+                    r"^/(?:embed|shorts|v)/([A-Za-z0-9_-]{11})(?:/|$)",
+                    parsed.path,
+                )
+                if match:
+                    video_id = match.group(1)
+
+        if video_id and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+            return video_id
+        return None
+
+    def video_id(self):
+        return self.extract_video_id(self.url)
 
     def embed_url(self):
         """Extracts video ID and returns an embeddable YouTube link."""
-        if not self.url:
-            return None  # Return None if no URL is provided
-        
-        video_id_match = re.search(r"(?:v=|\/(?:embed|v|shorts)\/|youtu\.be\/)([a-zA-Z0-9_-]{11})", self.url)
-        if video_id_match:
-            return f"https://www.youtube.com/embed/{video_id_match.group(1)}"
-        return None  # Return None if the URL format is not recognized
+        video_id = self.video_id()
+        return f"https://www.youtube.com/embed/{video_id}" if video_id else None
+
+    def watch_url(self):
+        video_id = self.video_id()
+        return f"https://www.youtube.com/watch?v={video_id}" if video_id else ""
+
+    def thumbnail_url(self):
+        video_id = self.video_id()
+        return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" if video_id else ""
 
     def __str__(self):
         return self.description

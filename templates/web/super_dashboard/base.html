@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Protected SS Centrepreneur Super User command centre">
+    <title>{{ page_title|default:"Super User Dashboard" }} · SS Centrepreneur</title>
+    <link rel="icon" href="{% static 'web/file/images/logoSSC-blue.png' %}" type="image/png">
+    <link rel="stylesheet" href="{% static 'web/css/super-dashboard.css' %}">
+</head>
+<body class="super-dashboard-body">
+    <div class="super-dashboard-shell">
+        {% include "web/super_dashboard/_sidebar.html" %}
+        <div class="super-sidebar-overlay" data-sidebar-overlay></div>
+        <main class="super-main">
+            {% include "web/super_dashboard/_header.html" %}
+            <div class="super-main__content">
+                {% include "web/super_dashboard/partials/page_header.html" %}
+                {% if messages %}<div class="super-messages" aria-live="polite">{% for message in messages %}<div class="super-message super-message--{{ message.tags|default:'info' }}"><i data-lucide="{% if message.tags == 'error' %}circle-alert{% else %}circle-check{% endif %}"></i><span>{{ message }}</span></div>{% endfor %}</div>{% endif %}
+                {% block content %}{% endblock %}
+                <footer class="super-dashboard-footer"><span>SS Centrepreneur · Super User Workspace</span><span>Protected platform operations</span></footer>
+            </div>
+        </main>
+    </div>
+    <script src="{% static 'web/libs/lucide/umd/lucide.js' %}"></script>
+    <script src="{% static 'web/libs/apexcharts/apexcharts.min.js' %}"></script>
+    <script src="{% static 'web/js/super-dashboard.js' %}"></script>
+</body>
+</html>

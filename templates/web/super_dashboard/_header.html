@@ -1,0 +1,44 @@
+<header class="super-header">
+    <div class="super-header__left">
+        <button type="button" class="super-mobile-toggle" data-sidebar-mobile aria-label="Open navigation">
+            <i data-lucide="menu"></i>
+        </button>
+        <div>
+            <p class="super-header__kicker">{{ page_kicker|default:"Command centre" }}</p>
+            <h1>{{ page_title|default:"Super User Dashboard" }}</h1>
+        </div>
+    </div>
+
+    <div class="super-header__right">
+        <div class="super-header__clock" aria-live="polite">
+            <span class="super-header__clock-dot"></span>
+            <span data-dashboard-clock>{% if generated_at %}{{ generated_at|date:"d M Y, h:i A" }}{% else %}{{ now|date:"d M Y, h:i A" }}{% endif %} IST</span>
+        </div>
+        <div class="super-header__search">
+            <i data-lucide="search"></i>
+            <label class="sr-only" for="dashboardSearch">Search dashboard</label>
+            <input id="dashboardSearch" type="search" placeholder="Search dashboard" autocomplete="off" data-dashboard-search>
+            <kbd>/</kbd>
+        </div>
+        <button type="button" class="super-icon-button" data-attention-trigger aria-label="{{ attention_count|default:"0" }} items need attention">
+            <i data-lucide="bell"></i>
+            <span class="super-icon-button__badge">{{ attention_count|default:"0" }}</span>
+        </button>
+        <div class="super-user-menu">
+            <button type="button" class="super-user-button" data-user-menu aria-expanded="false" aria-haspopup="true">
+                <span class="super-user-avatar">{{ request.user.username|slice:":1"|upper }}</span>
+                <span class="super-user-copy"><strong>{{ request.user.get_username }}</strong><small>Super user</small></span>
+                <i data-lucide="chevron-down"></i>
+            </button>
+            <div class="super-user-dropdown" data-user-dropdown hidden>
+                <a href="{% url 'web:super_profile' %}"><i data-lucide="user-round"></i>My profile</a>
+                <a href="{% url 'web:super_change_password' %}"><i data-lucide="key-round"></i>Change password</a>
+                <div class="super-user-dropdown__divider"></div>
+                <form method="post" action="{% url 'web:logout' %}">
+                    {% csrf_token %}
+                    <button type="submit"><i data-lucide="log-out"></i>Logout</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</header>

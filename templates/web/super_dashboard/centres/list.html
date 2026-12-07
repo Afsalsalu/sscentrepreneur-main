@@ -1,0 +1,18 @@
+{% extends "web/super_dashboard/base.html" %}
+
+{% block content %}
+<section class="super-card super-list-card">
+    <form method="get" class="super-list-filters super-list-filters--centres">
+        <label class="super-field super-field--search"><span>Search centres</span><input type="search" name="q" value="{{ search }}" placeholder="Name, code, mobile, email, state or district"></label>
+        <label class="super-field"><span>State</span><select name="state"><option value="">All states</option>{% for state in states %}<option value="{{ state.value }}" {% if request.GET.state == state.value %}selected{% endif %}>{{ state.label }}</option>{% endfor %}</select></label>
+        <label class="super-field"><span>District</span><input type="text" name="district" value="{{ request.GET.district }}" placeholder="District"></label>
+        {% if not fixed_status %}<label class="super-field"><span>Status</span><select name="status">{% for option in status_options %}<option value="{{ option.value }}" {% if status_filter == option.value %}selected{% endif %}>{{ option.label }}</option>{% endfor %}</select></label>{% endif %}
+        <label class="super-field"><span>Registered from</span><input type="date" name="from" value="{{ date_filter.from_value }}"></label>
+        <label class="super-field"><span>Registered to</span><input type="date" name="to" value="{{ date_filter.to_value }}"></label>
+        <div class="super-list-filters__actions"><button type="submit" class="super-button super-button--primary"><i data-lucide="search"></i>Apply</button><a href="{% if fixed_status %}{% if fixed_status == 'active' %}{% url 'web:super_centres_active' %}{% elif fixed_status == 'inactive' %}{% url 'web:super_centres_inactive' %}{% else %}{% url 'web:super_centres_pending' %}{% endif %}{% else %}{% url 'web:super_centres' %}{% endif %}" class="super-button super-button--ghost">Reset</a></div>
+    </form>
+    {% if date_filter.error %}<p class="super-form-error" role="alert"><i data-lucide="circle-alert"></i>{{ date_filter.error }}</p>{% endif %}
+</section>
+
+<section class="super-card super-list-card"><div class="super-card__header"><div><p class="super-section-kicker">{{ table_title }}</p><h3>{{ list_count }} result{{ list_count|pluralize }}</h3><p>{{ table_description }}</p></div><span class="super-count-pill">{{ list_count }} total</span></div>{% include "web/super_dashboard/partials/data_table.html" %}{% include "web/super_dashboard/partials/pagination.html" %}</section>
+{% endblock %}

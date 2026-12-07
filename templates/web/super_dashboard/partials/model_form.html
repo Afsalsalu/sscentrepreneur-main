@@ -1,0 +1,11 @@
+<section class="super-card super-form-card">
+    <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+        <div class="super-form-grid">
+            {% for field in form %}<div class="super-form-field {% if field.name == 'question' or field.name == 'question_text' or field.name == 'address' %}super-form-field--full{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<p class="super-form-error">{{ error }}</p>{% endfor %}</div>{% endfor %}
+        </div>
+        {% block extra_form %}{% endblock %}
+        <div class="super-form-actions"><button type="submit" class="super-button super-button--primary"><i data-lucide="save"></i>Save record</button><a href="{{ cancel_url }}" class="super-button super-button--ghost">Cancel</a></div>
+    </form>
+</section>
