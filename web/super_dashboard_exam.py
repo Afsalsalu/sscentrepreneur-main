@@ -21,6 +21,7 @@ from exam.constants import PaymentStatus
 from exam.models import (
     DocumentValidation,
     ExamCategory,
+    MainExamExemption,
     MainExamOption,
     MainExamProgress,
     MainExamQuestion,
@@ -34,9 +35,18 @@ from exam.models import (
     TemporaryUser,
     UserRegistration,
 )
-from exam.models.user_registration import ExamValidation, Resources
+from exam.models.user_registration import ExamValidation, MainExamRegistration, Resources
+from exam.exemptions import (
+    ExemptionApprovalError,
+    approve_main_exam_exemption,
+    can_approve_exemptions,
+    exemption_ineligibility_reasons,
+    retry_exemption_stage,
+    tec_registration_for,
+)
 
 from .super_dashboard import _human_datetime, _local_date_end, _local_date_start
+from .models import CentreUserAccount
 from .super_dashboard_pages import (
     SuperDashboardPageMixin,
     SuperDocumentQueueView,
@@ -297,6 +307,183 @@ class SuperMainProgressView(SuperMainExamView):
     page_description = "Monitor MainExamProgress records, attempts and recorded result statuses."
     page_kicker = "Exam operations · Exam progress"
     active_nav = "progress"
+
+
+class SuperExemptionPageMixin(SuperDashboardPageMixin):
+    """Use the existing Super Dashboard shell for authorized staff approvals."""
+
+    def test_func(self):
+        return can_approve_exemptions(self.request.user)
+
+
+def _exemption_candidate_queryset(request):
+    queryset = TemporaryUser.objects.filter(
+        user_id__in=MainExamRegistration.objects.values("user_id")
+    ).select_related("user")
+    search = (request.GET.get("q") or "").strip()
+    if search:
+        registration_user_ids = MainExamRegistration.objects.filter(
+            username__icontains=search
+        ).values("user_id")
+        queryset = queryset.filter(
+            Q(name__icontains=search)
+            | Q(mobile__icontains=search)
+            | Q(email__icontains=search)
+            | Q(user__username__icontains=search)
+            | Q(user_id__in=registration_user_ids)
+        )
+    return queryset.order_by("name", "id")
+
+
+def _exemption_row(candidate):
+    registration = tec_registration_for(candidate)
+    exemption = MainExamExemption.objects.filter(candidate=candidate).first()
+    centre_account = CentreUserAccount.objects.filter(
+        Q(user_id=candidate.user_id)
+        | Q(source_system="sscentrepreneur", source_candidate_id=candidate.pk)
+    ).first()
+    document_verified = DocumentValidation.objects.filter(user=candidate).exists()
+    reasons = exemption_ineligibility_reasons(candidate) if not exemption else []
+    return {
+        "candidate": candidate,
+        "registration": registration,
+        "exemption": exemption,
+        "centre_account": centre_account,
+        "document_verified": document_verified,
+        "tec_passed_count": TecExamProgress.objects.filter(
+            user=candidate, status="Passed"
+        ).count(),
+        "eligibility_reasons": reasons,
+        "detail_url": reverse(
+            "web:super_exam_exemption_detail", kwargs={"pk": candidate.pk}
+        ),
+    }
+
+
+class SuperExamExemptionsView(SuperExemptionPageMixin, TemplateView):
+    template_name = "web/super_dashboard/exams/exemptions.html"
+    page_title = "Main Exam Exemptions"
+    page_description = "Review registered candidate details and record explicit, audited Main Exam exemptions."
+    page_kicker = "Exam operations · Exemptions"
+    active_nav = "progress"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        rows = [_exemption_row(candidate) for candidate in _exemption_candidate_queryset(self.request)[:100]]
+        context.update({"rows": rows, "search": self.request.GET.get("q", "")})
+        return context
+
+
+class SuperExamExemptionDetailView(SuperExemptionPageMixin, TemplateView):
+    template_name = "web/super_dashboard/exams/exemption_detail.html"
+    page_title = "Review Main Exam Exemption"
+    page_description = "Verify the candidate record and eligibility before recording an administrative approval."
+    page_kicker = "Exam operations · Exemptions"
+    active_nav = "progress"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        candidate = get_object_or_404(
+            TemporaryUser.objects.select_related("user"), pk=self.kwargs["pk"]
+        )
+        registration = tec_registration_for(candidate)
+        exemption = MainExamExemption.objects.filter(candidate=candidate).first()
+        context.update(
+            {
+                "candidate": candidate,
+                "registration": registration,
+                "exemption": exemption,
+                "document_verified": DocumentValidation.objects.filter(user=candidate).exists(),
+                "tec_passed_count": TecExamProgress.objects.filter(
+                    user=candidate, status="Passed"
+                ).count(),
+                "eligibility_reasons": exemption_ineligibility_reasons(candidate)
+                if not exemption
+                else [],
+                "main_progress": MainExamProgress.objects.filter(
+                    user_id=candidate.user_id
+                ).order_by("attempt_number", "id"),
+                "centre_account": CentreUserAccount.objects.filter(
+                    Q(user_id=candidate.user_id)
+                    | Q(source_system="sscentrepreneur", source_candidate_id=candidate.pk)
+                ).first(),
+            }
+        )
+        return context
+
+
+class SuperExamExemptionApproveView(SuperExemptionPageMixin, TemplateView):
+    def post(self, request, pk, *args, **kwargs):
+        try:
+            outcome = approve_main_exam_exemption(
+                pk,
+                approved_by_name=request.POST.get("approved_by_name"),
+                exemption_reason=request.POST.get("exemption_reason"),
+                details_verified=request.POST.get("details_verified") == "on",
+                eligibility_confirmed=request.POST.get("eligibility_confirmed") == "on",
+                submitted_by=request.user,
+            )
+        except (ExemptionApprovalError, TemporaryUser.DoesNotExist) as exc:
+            messages.error(request, str(exc))
+        else:
+            if outcome.result == "already_approved":
+                messages.info(request, "This candidate is already approved; no duplicate approval was created.")
+            else:
+                messages.success(request, "Main Exam exemption approved. Centre provisioning is processing separately.")
+        return redirect("web:super_exam_exemption_detail", pk=pk)
+
+
+class SuperExamExemptionBulkApproveView(SuperExemptionPageMixin, TemplateView):
+    def post(self, request, *args, **kwargs):
+        candidate_ids = list(dict.fromkeys(request.POST.getlist("candidate_ids")))
+        if not candidate_ids:
+            messages.warning(request, "Select at least one candidate for bulk review.")
+            return redirect("web:super_exam_exemptions")
+
+        for candidate_id in candidate_ids:
+            details_verified = request.POST.get(f"details_verified_{candidate_id}") == "on"
+            eligibility_confirmed = request.POST.get(f"eligibility_confirmed_{candidate_id}") == "on"
+            if not details_verified or not eligibility_confirmed:
+                messages.warning(request, f"Candidate {candidate_id}: skipped because both individual review confirmations were not supplied.")
+                continue
+            try:
+                outcome = approve_main_exam_exemption(
+                    candidate_id,
+                    approved_by_name=request.POST.get(f"approved_by_name_{candidate_id}"),
+                    exemption_reason=request.POST.get(f"exemption_reason_{candidate_id}"),
+                    details_verified=details_verified,
+                    eligibility_confirmed=eligibility_confirmed,
+                    submitted_by=request.user,
+                )
+            except (ExemptionApprovalError, TemporaryUser.DoesNotExist) as exc:
+                messages.warning(request, f"Candidate {candidate_id}: skipped — {exc}")
+            else:
+                label = "approved" if outcome.result == "approved" else "already approved"
+                messages.success(request, f"Candidate {candidate_id}: {label}.")
+        return redirect("web:super_exam_exemptions")
+
+
+class SuperExamExemptionRetryView(SuperExemptionPageMixin, TemplateView):
+    def post(self, request, pk, *args, **kwargs):
+        stage = (request.POST.get("stage") or "").strip()
+        exemption = MainExamExemption.objects.filter(pk=pk).first()
+        if exemption is None:
+            messages.error(request, "The exemption record was not found.")
+            return redirect("web:super_exam_exemptions")
+        try:
+            exemption = retry_exemption_stage(pk, stage)
+        except ExemptionApprovalError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.info(
+                request,
+                f"Retry completed. Centre: {exemption.get_centre_account_status_display()}; "
+                f"SSCEGOV: {exemption.get_sync_status_display()}; "
+                f"Email: {exemption.get_email_status_display()}.",
+            )
+        return redirect(
+            "web:super_exam_exemption_detail", pk=exemption.candidate_id
+        )
 
 
 class SuperTecProgressView(SuperExamListMixin, TemplateView):

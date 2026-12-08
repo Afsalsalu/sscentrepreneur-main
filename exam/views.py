@@ -20,7 +20,7 @@ from django.contrib.auth import logout
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 # from easy_pdf.views import PDFView
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -50,7 +50,7 @@ from integrations.services import sync_qualified_user
 from .constants import PaymentStatus
 # Django imports for models, forms, and utility functions
 from .forms import UserRegistrationForm
-from .models import (ExamCategory, MainExamOption, MainExamProgress,
+from .models import (ExamCategory, MainExamExemption, MainExamOption, MainExamProgress,
                      MainExamQuestion, Option, Payment, Question,
                      TecExamProgress, UserRegistration,RegistrationState,RegistrationDistrict,RegistrationPanchayat)
 
@@ -570,6 +570,78 @@ def logout_view(request):
 
 from django.contrib.auth.decorators import login_required
 
+
+def _main_exam_active_attempt(request, progress):
+    """Return the active attempt, if the current model/flow has one."""
+    model_field_names = {field.name for field in MainExamProgress._meta.fields}
+    if "is_active" in model_field_names:
+        active_attempt = (
+            MainExamProgress.objects.filter(user=request.user, is_active=True)
+            .order_by("-attempt_number", "-id")
+            .first()
+        )
+        if active_attempt is not None:
+            return active_attempt
+
+    in_progress = next(
+        (entry for entry in progress if entry.status == "In Progress"), None
+    )
+    return in_progress
+
+
+def _main_exam_dashboard_summary(request, progress, eligible_to_start):
+    """Build one current Main Exam status from the candidate's result data."""
+    passed_attempt = next(
+        (entry for entry in progress if entry.status == "Passed"), None
+    )
+    completed_attempts = [
+        entry
+        for entry in progress
+        if entry.status == "Passed" or entry.status.startswith("Failed")
+    ]
+    active_attempt = _main_exam_active_attempt(request, progress)
+    attempts_used = max(
+        (entry.attempt_number for entry in progress if entry.attempt_number),
+        default=0,
+    )
+    attempts_remaining = max(MAIN_EXAM_MAX_ATTEMPTS - attempts_used, 0)
+
+    if passed_attempt is not None:
+        status = "Passed"
+    elif active_attempt is not None:
+        status = "In progress"
+    elif completed_attempts:
+        status = (
+            "Failed · No attempts remaining"
+            if attempts_remaining == 0
+            else f"Failed · {attempts_remaining} attempts remaining"
+        )
+    elif eligible_to_start:
+        status = "Eligible to start"
+    else:
+        status = "Not eligible"
+
+    return {
+        "status": status,
+        "passed": passed_attempt is not None,
+        "active": active_attempt is not None and passed_attempt is None,
+        "attempts_used": attempts_used,
+        "attempts_remaining": attempts_remaining,
+        "retry_allowed": (
+            passed_attempt is None
+            and active_attempt is None
+            and attempts_used < MAIN_EXAM_MAX_ATTEMPTS
+            and bool(completed_attempts)
+        ),
+        "start_allowed": (
+            passed_attempt is None
+            and active_attempt is None
+            and not progress
+            and eligible_to_start
+        ),
+    }
+
+
 @login_required(login_url='exam:entrepreneur_userlogin')
 def admin_dashboard(request):
     user = request.user
@@ -578,51 +650,57 @@ def admin_dashboard(request):
     if not profile:
         return redirect("exam:entrepreneur_userlogin")
 
-    progress = MainExamProgress.objects.filter(user=user).order_by("-attempt_number", "-id")
-    last_attempt = progress.first() if progress.exists() else None
-    active_attempt = progress.filter(is_active=True).first()
-    attempts_used = max(
-        [entry.attempt_number for entry in progress if entry.attempt_number],
-        default=0,
+    progress = list(
+        MainExamProgress.objects.filter(user=user).order_by("-attempt_number", "-id")
     )
-    retry_exam = bool(
-        not active_attempt
-        and last_attempt
-        and last_attempt.status != "Passed"
-        and attempts_used < MAIN_EXAM_MAX_ATTEMPTS
+    tec_progress = list(TecExamProgress.objects.filter(user=profile))
+    passed_tec_count = sum(1 for entry in tec_progress if entry.status == "Passed")
+    tec_certificate_status = passed_tec_count >= 5
+    tec_status = (
+        "Passed"
+        if tec_certificate_status
+        else "In progress"
+        if any(entry.status == "Open" for entry in tec_progress)
+        else "Eligible to start"
     )
-
-    tec_certificate_status = False
-
+    main_exam_summary = _main_exam_dashboard_summary(
+        request,
+        progress,
+        eligible_to_start=tec_certificate_status,
+    )
     try:
-        passed_exams_list = TecExamProgress.objects.filter(user=profile, status='Passed').count()
-        if passed_exams_list >= 5:
-            tec_certificate_status = True
-    except Exception as e:
-        messages.error(request, f'Error: {e}')
+        exemption = MainExamExemption.objects.filter(
+            candidate=profile, status=MainExamExemption.STATUS_APPROVED
+        ).first()
+    except OperationalError:
+        exemption = None
+
+    if exemption:
+        main_exam_summary = {
+            **main_exam_summary,
+            "status": "Main Exam Exempted · Centre Approved",
+            "passed": False,
+            "active": False,
+            "retry_allowed": False,
+            "start_allowed": False,
+        }
 
     # Default value for payment_button
     payment_button = None  
 
     # Determine the certificate status
-    if not progress.exists():
-        certificate_status = "Exam not attempted. Please complete the assessment and take the exam."
-    elif last_attempt.status == "Passed":
+    if main_exam_summary["passed"]:
         if profile.certificate_paid:
             certificate_status = "Certificate payment successful. Download your certificate anytime."
         else:
             certificate_status = "Congratulations! You have passed the exam. Please complete your details to pay for the certificate."
-            payment_button = True  # Set payment button here
-    elif last_attempt.status == "In Progress":
+            payment_button = True
+    elif main_exam_summary["active"]:
         certificate_status = "Your main exam is in progress. Continue the exam to submit it."
-    elif last_attempt.status == "Failed Attempt 1":
-        certificate_status = "Your 1st attempt failed. You have 2 chances remaining."
-    elif last_attempt.status == "Failed Attempt 2":
-        certificate_status = "Your 2nd attempt failed. You have 1 chance remaining."
-    elif last_attempt.status == "Failed Attempt 3":
-        certificate_status = "You have failed the exam three times. No more attempts are available."
+    elif not progress:
+        certificate_status = "Exam not attempted. Please complete the assessment and take the exam."
     else:
-        certificate_status = "Exam not attempted. Please complete the assessment to take the exam."
+        certificate_status = main_exam_summary["status"]
 
     if not profile.certificate_paid:  
         client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
@@ -646,10 +724,22 @@ def admin_dashboard(request):
         "razorpay_key_id": settings.RAZORPAY_KEY_ID,
         "razorpay_order_id": order_id,
         "amount": 100,
-        "active_attempt": active_attempt,
-        "retry_exam": retry_exam,
-        "attempts_used": attempts_used,
+        "active_attempt": _main_exam_active_attempt(request, progress),
+        "retry_exam": main_exam_summary["retry_allowed"],
+        "attempts_used": main_exam_summary["attempts_used"],
         "max_attempts": MAIN_EXAM_MAX_ATTEMPTS,
+        "tec_status": tec_status,
+        "main_exam_status": main_exam_summary["status"],
+        "main_exam_passed": main_exam_summary["passed"],
+        "main_exam_active": main_exam_summary["active"],
+        "main_exam_attempts_used": main_exam_summary["attempts_used"],
+        "main_exam_attempts_remaining": main_exam_summary["attempts_remaining"],
+        "main_exam_retry_allowed": main_exam_summary["retry_allowed"],
+        "main_exam_start_allowed": main_exam_summary["start_allowed"],
+        "main_exam_exempted": bool(exemption),
+        "exemption_centre_account_status": exemption.get_centre_account_status_display() if exemption else "",
+        "exemption_sync_status": exemption.get_sync_status_display() if exemption else "",
+        "exemption_email_status": exemption.get_email_status_display() if exemption else "",
     }
 
     return render(request, "web/exam/dashboard.html", context)
@@ -1033,9 +1123,9 @@ def _complete_passed_main_exam(user, attempt):
             new_username = generate_main_username()
             locked_user.username = new_username
             locked_user.save(update_fields=["username"])
-            centre_user, _ = ensure_centre_user_account_for_pass(
-                user=locked_user,
-                temp_user=temp_user,
+            centre_user = ensure_centre_user_account_for_pass(
+                temp_user,
+                locked_user,
                 username=new_username,
             )
 
@@ -1128,8 +1218,8 @@ def _repair_existing_passed_account(request):
         temp_user = get_object_or_404(TemporaryUser, user=request.user)
         with transaction.atomic():
             ensure_centre_user_account_for_pass(
-                user=request.user,
-                temp_user=temp_user,
+                temp_user,
+                request.user,
                 username=request.user.username,
             )
     except LocalCentreUserAccountError as exc:

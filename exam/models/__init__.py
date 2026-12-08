@@ -1,5 +1,6 @@
 from .exam_category import ExamCategory
 from .exam_progress import MainExamProgress, TecExamProgress
+from .exam_exemption import MainExamExemption
 from .option import MainExamOption, Option
 from .payment import Payment
 from .question import MainExamQuestion, Question

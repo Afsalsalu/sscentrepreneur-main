@@ -33,6 +33,7 @@
                 <a class="{% if request.resolver_match.url_name == 'super_exam_validations' %}is-active{% endif %}" href="{% url 'web:super_exam_validations' %}">Exam validations</a>
                 <div class="super-nav__subheading">Exam progress</div>
                 <a class="{% if request.resolver_match.url_name == 'super_main_progress' or request.resolver_match.url_name == 'super_main_exam' %}is-active{% endif %}" href="{% url 'web:super_main_progress' %}">Main exam progress</a>
+                <a class="{% if request.resolver_match.url_name == 'super_exam_exemptions' or request.resolver_match.url_name == 'super_exam_exemption_detail' %}is-active{% endif %}" href="{% url 'web:super_exam_exemptions' %}">Exam exemptions</a>
                 <a class="{% if request.resolver_match.url_name == 'super_tec_progress' %}is-active{% endif %}" href="{% url 'web:super_tec_progress' %}">TEC exam progress</a>
                 <div class="super-nav__subheading">Question bank</div>
                 <a class="{% if request.resolver_match.url_name == 'super_exam_categories' or request.resolver_match.url_name == 'super_exam_category_add' or request.resolver_match.url_name == 'super_exam_category_edit' %}is-active{% endif %}" href="{% url 'web:super_exam_categories' %}">Exam categories</a>

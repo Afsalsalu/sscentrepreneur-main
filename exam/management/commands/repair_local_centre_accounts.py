@@ -137,6 +137,7 @@ class Command(BaseCommand):
         )
         try:
             prepared_values = _account_values(user, candidate, user.username)
+            prepared_values["user"] = user
             if account is None:
                 CentreUserAccount(**prepared_values).full_clean()
         except (LocalCentreUserAccountError, ValidationError) as exc:
@@ -180,9 +181,10 @@ class Command(BaseCommand):
         registration = record["registration"]
 
         try:
-            account, created = ensure_centre_user_account_for_pass(
-                user=user,
-                temp_user=candidate,
+            created = record["account"] is None
+            account = ensure_centre_user_account_for_pass(
+                candidate,
+                user,
                 username=user.username,
             )
         except LocalCentreUserAccountError as exc:

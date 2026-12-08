@@ -59,9 +59,9 @@ class FinalizeLocalCentreAccountsCommandTests(TestCase):
             password="tec-password",
             mobile=candidate.mobile,
         )
-        account, _ = ensure_centre_user_account_for_pass(
-            user=user,
-            temp_user=candidate,
+        account = ensure_centre_user_account_for_pass(
+            candidate,
+            user,
             username=account_username,
         )
         account.pan_card_number = "ABCDE1234F"

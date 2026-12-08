@@ -1,153 +1,234 @@
-"""Create and repair local centre accounts after a successful main exam."""
-
-import re
+"""Local CentreUserAccount lifecycle for completed main exams."""
 
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from web.models import CentreUserAccount
 
 
 class LocalCentreUserAccountError(Exception):
-    """Raised when a passed candidate cannot be persisted locally."""
+    """A safe, user-facing classification for local account failures."""
 
 
-def _digits(value, field_name, length):
-    value = str(value or "").strip()
-    if not value.isdigit() or len(value) != length:
-        raise LocalCentreUserAccountError(
-            f"{field_name} must contain exactly {length} digits"
-        )
-    return int(value)
+_SOURCE_SYSTEM = "sscentrepreneur"
 
 
-def _choice_value(value, choices, field_name):
-    value = str(value or "").strip()
-    if not value:
-        raise LocalCentreUserAccountError(f"{field_name} is required")
+def _blank(value):
+    return value is None or (isinstance(value, str) and not value.strip())
 
-    compact = re.sub(r"[^a-z0-9]", "", value.casefold())
-    for key, label in choices:
-        if value == key or value.casefold() == label.casefold():
-            return key
-        if compact and compact == re.sub(r"[^a-z0-9]", "", label.casefold()):
-            return key
-    raise LocalCentreUserAccountError(f"{field_name} is invalid")
+
+def _required_digits(value, length):
+    digits = "".join(character for character in str(value or "") if character.isdigit())
+    if len(digits) != length or (length > 1 and digits.startswith("0")):
+        raise LocalCentreUserAccountError("required numeric candidate data is invalid")
+    return int(digits)
+
+
+def _state_value(value):
+    token = str(value or "").strip().casefold()
+    for choice_value, label in CentreUserAccount.STATE_CHOICES:
+        if token in {choice_value.casefold(), label.casefold()}:
+            return choice_value
+    raise LocalCentreUserAccountError("required candidate state is invalid")
 
 
 def _rural_area_value(value):
-    if not value:
-        return None
-    aliases = {
-        "panchayat": "panchayat",
+    token = str(value or "").strip().casefold()
+    values = {
         "panchayath": "panchayat",
-        "municipality": "municipality",
+        "panchayat": "panchayat",
         "muncipality": "municipality",
+        "municipality": "municipality",
         "corporation": "corporation",
     }
-    return aliases.get(str(value).strip().casefold())
+    return values.get(token)
 
 
-def _has_value(value):
-    return value not in (None, "")
+def _candidate_values(
+    candidate,
+    source_user,
+    username,
+    completed_at=None,
+    *,
+    exam_status="Passed",
+):
+    owner_name = str(candidate.name or "").strip()
+    if not owner_name:
+        raise LocalCentreUserAccountError("required candidate name is missing")
 
+    email = str(candidate.email or "").strip()
+    try:
+        validate_email(email)
+    except ValidationError as exc:
+        raise LocalCentreUserAccountError("required candidate email is invalid") from exc
 
-def _account_values(user, temp_user, username):
-    username = str(username or "").strip()
-    if not username:
-        raise LocalCentreUserAccountError("username is required")
+    address = str(candidate.address or "").strip()
+    if candidate.lattitude is not None and candidate.longitude is not None:
+        location = f"{candidate.lattitude},{candidate.longitude}"
+    elif address:
+        location = address
+    else:
+        raise LocalCentreUserAccountError("required candidate location is missing")
 
-    owner_centre = str(temp_user.name or "").strip()
-    if not owner_centre:
-        raise LocalCentreUserAccountError("owner name is required")
-
-    email = str(temp_user.email or "").strip()
-    if not email:
-        raise LocalCentreUserAccountError("email is required")
-
-    address = str(temp_user.address or "").strip()
-    location = address
-    if temp_user.lattitude is not None and temp_user.longitude is not None:
-        location = f"{temp_user.lattitude},{temp_user.longitude}"
-    if not location:
-        raise LocalCentreUserAccountError("location is required")
-
-    mobile = _digits(temp_user.mobile, "mobile", 10)
-    aadhaar_number = _digits(temp_user.aadhaar_number, "aadhaar number", 12)
-    state = _choice_value(
-        temp_user.state, CentreUserAccount.STATE_CHOICES, "state"
-    )
-    rural_areas = _rural_area_value(temp_user.local_body)
+    mobile = _required_digits(candidate.mobile, 10)
+    aadhaar_number = _required_digits(candidate.aadhaar_number, 12)
+    state = _state_value(candidate.state)
 
     values = {
-        "user": user,
-        "username": username,
-        "owner_centre": owner_centre,
+        "username": str(username or "").strip(),
+        "name": owner_name,
+        "owner_centre": owner_name,
         "mobile": mobile,
-        "photo": temp_user.photo if temp_user.photo else None,
         "aadhaar_number": aadhaar_number,
-        # PAN is optional for exam registrations.  The production column is
-        # NOT NULL, so represent an absent PAN as a blank string on inserts.
+        # PAN is optional for exam registrations, but the production schema
+        # requires a concrete value when a new centre row is inserted.
         "pan_card_number": "",
         "email": email,
-        "state": state,
-        "district": str(temp_user.district or "").strip() or None,
-        "rural_areas": rural_areas,
-        "ward_number": str(temp_user.ward_number or "").strip() or None,
         "centre_phone_number": mobile,
-        "centre_name": str(temp_user.panchayat or "").strip() or None,
-        "centre_email": email,
-        # CentreUserAccount.another_name is optional at the form/model level,
-        # but its existing database column is NOT NULL.  Store the safe blank
-        # value and never use it to replace an existing non-empty value.
-        "another_name": str(temp_user.another_name or "").strip(),
-        "centre_owner_address": address or None,
+        "state": state,
         "location": location,
+        "source_system": _SOURCE_SYSTEM,
+        "source_user_id": source_user.pk,
+        "source_candidate_id": candidate.pk,
+        "exam_status": exam_status,
+        "exam_completed_at": (
+            completed_at or timezone.now() if exam_status == "Passed" else completed_at
+        ),
         "is_approved": False,
         "is_olduser": False,
     }
+
+    optional_values = {
+        "photo": candidate.photo,
+        "district": str(candidate.district or "").strip(),
+        "rural_areas": _rural_area_value(candidate.local_body),
+        "ward_number": str(candidate.ward_number or "").strip(),
+        "centre_name": str(candidate.panchayat or "").strip(),
+        "centre_email": email,
+        "another_name": str(candidate.another_name or "").strip(),
+        "centre_owner_address": address,
+    }
+    values.update({field: value for field, value in optional_values.items() if not _blank(value)})
     return values
 
 
-def ensure_centre_user_account_for_pass(*, user, temp_user, username=None):
-    """Create or repair one local centre account for a passed candidate.
+def _account_values(user, temp_user, username):
+    """Keep the historical validation helper contract for repair commands."""
+    values = _candidate_values(temp_user, user, username, None)
+    values["user"] = user
+    return values
 
-    The authentication user is the idempotency key.  Existing non-empty
-    values are preserved; only missing values are repaired from the exam
-    registration.  The caller should invoke SSCEGOV sync after this function
-    returns successfully and the surrounding transaction has committed.
-    """
 
-    username = username or getattr(user, "username", "")
-    values = _account_values(user, temp_user, username)
-    update_values = {
-        key: value
-        for key, value in values.items()
-        if key != "user" and _has_value(value)
-    }
+def _find_existing(source_user, candidate):
+    by_user = CentreUserAccount.objects.select_for_update().filter(user=source_user).first()
+    by_source = CentreUserAccount.objects.select_for_update().filter(
+        source_system=_SOURCE_SYSTEM,
+        source_candidate_id=candidate.pk,
+    ).first()
+    if by_user and by_source and by_user.pk != by_source.pk:
+        raise LocalCentreUserAccountError("candidate maps to duplicate local accounts")
+    account = by_user or by_source
+    if account and account.user_id not in (None, source_user.pk):
+        raise LocalCentreUserAccountError("candidate maps to another local user")
+    return account
 
-    try:
-        with transaction.atomic():
-            account = (
-                CentreUserAccount.objects.select_for_update()
-                .filter(user=user)
-                .first()
+
+def _ensure_account(
+    candidate,
+    source_user,
+    username,
+    completed_at,
+    *,
+    exam_status="Passed",
+    update_exam_status=True,
+):
+    values = _candidate_values(
+        candidate,
+        source_user,
+        username,
+        completed_at,
+        exam_status=exam_status,
+    )
+    with transaction.atomic():
+        account = _find_existing(source_user, candidate)
+        if account is None:
+            account = CentreUserAccount(user=source_user, **values)
+            account.full_clean()
+            account.save(force_insert=True)
+            return account
+
+        if account.source_candidate_id not in (None, candidate.pk):
+            raise LocalCentreUserAccountError("local account belongs to another candidate")
+        if account.source_user_id not in (None, source_user.pk):
+            raise LocalCentreUserAccountError("local account belongs to another source user")
+
+        changed_fields = []
+        if account.user_id is None:
+            account.user = source_user
+            changed_fields.append("user")
+
+        for field, value in values.items():
+            current = getattr(account, field)
+            should_update = (
+                field == "exam_status"
+                and update_exam_status
+                and current != value
             )
-            created = account is None
-            if created:
-                account = CentreUserAccount(**values)
-                account.full_clean()
-                account.save(force_insert=True)
-            else:
-                fields_to_update = []
-                for field_name, value in update_values.items():
-                    if not _has_value(getattr(account, field_name, None)):
-                        setattr(account, field_name, value)
-                        fields_to_update.append(field_name)
-                if fields_to_update:
-                    account.save(update_fields=fields_to_update)
-            return account, created
-    except (ValidationError, IntegrityError) as exc:
-        raise LocalCentreUserAccountError(
-            f"local CentreUserAccount persistence failed ({type(exc).__name__})"
-        ) from exc
+            if not should_update:
+                should_update = _blank(current)
+            if should_update and not _blank(value):
+                setattr(account, field, value)
+                changed_fields.append(field)
+
+        if changed_fields:
+            account.full_clean(exclude=["rural_areas"])
+            account.save(update_fields=sorted(set(changed_fields)))
+        return account
+
+
+def ensure_centre_user_account_for_pass(candidate, source_user, username="", completed_at=None):
+    """Create or repair the candidate's local account without overwriting valid data."""
+    try:
+        return _ensure_account(candidate, source_user, username, completed_at)
+    except ValidationError as exc:
+        raise LocalCentreUserAccountError("local CentreUserAccount validation failed") from exc
+    except IntegrityError:
+        # A concurrent callback may have won the unique user/source race. Retry
+        # against the committed row, then surface any remaining conflict safely.
+        try:
+            return _ensure_account(candidate, source_user, username, completed_at)
+        except (ValidationError, IntegrityError, LocalCentreUserAccountError) as exc:
+            raise LocalCentreUserAccountError("local CentreUserAccount duplicate or integrity conflict") from exc
+
+
+def ensure_centre_user_account_for_exemption(
+    candidate, source_user, username="", completed_at=None
+):
+    """Create/repair a local account without fabricating a passed exam."""
+    try:
+        return _ensure_account(
+            candidate,
+            source_user,
+            username,
+            completed_at,
+            exam_status="Exempted",
+            update_exam_status=False,
+        )
+    except ValidationError as exc:
+        raise LocalCentreUserAccountError("local CentreUserAccount validation failed") from exc
+    except IntegrityError:
+        try:
+            return _ensure_account(
+                candidate,
+                source_user,
+                username,
+                completed_at,
+                exam_status="Exempted",
+                update_exam_status=False,
+            )
+        except (ValidationError, IntegrityError, LocalCentreUserAccountError) as exc:
+            raise LocalCentreUserAccountError(
+                "local CentreUserAccount duplicate or integrity conflict"
+            ) from exc

@@ -1,271 +1,184 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.db import IntegrityError
+from django.test import RequestFactory, TestCase
+from django.utils import timezone
 
-from exam.local_accounts import (
+from web.models import CentreUserAccount
+from web.super_dashboard_pages import _centre_queryset
+from web.views import AdminCentreUserListView
+
+from .local_accounts import (
     LocalCentreUserAccountError,
     ensure_centre_user_account_for_pass,
 )
-from exam.models import MainExamProgress, MainExamQuestion, MainExamOption
-from exam.models.user_registration import MainExamRegistration, TemporaryUser
-from web.models import CentreUserAccount
+from .models.user_registration import TemporaryUser
+from .models import MainExamOption, MainExamProgress, MainExamQuestion
 
 
 class LocalCentreUserAccountTests(TestCase):
-    def make_candidate(self, *, username="candidate-1", **overrides):
-        user = get_user_model().objects.create_user(
-            username=username,
-            email=overrides.pop("email", f"{username}@example.com"),
-            password="test-password",
+    def setUp(self):
+        self.user_model = get_user_model()
+
+    def make_candidate(self, **overrides):
+        user = self.user_model.objects.create_user(
+            username=overrides.pop("username", "source-user"),
+            email=overrides.pop("user_email", "source@example.com"),
+            password="safe-password",
         )
-        defaults = {
+        values = {
             "user": user,
             "name": "Exam Candidate",
             "mobile": "9876543210",
-            "email": user.email,
-            "another_name": "Parent",
+            "email": "candidate@example.com",
             "state": "Kerala",
-            "district": "Ernakulam",
-            "local_body": "Panchayath",
-            "panchayat": "Sample Panchayat",
-            "ward_number": "1",
-            "gender": "male",
+            "district": "KOLLAM",
+            "panchayat": "Centre One",
+            "ward_number": "7",
+            "gender": "female",
             "aadhaar_number": "123456789012",
-            "address": "Sample address",
+            "address": "Candidate address",
+            "local_body": "Panchayath",
         }
-        defaults.update(overrides)
-        return user, TemporaryUser.objects.create(**defaults)
+        values.update(overrides)
+        return user, TemporaryUser.objects.create(**values)
 
-    def test_passed_exam_creates_local_centre_account(self):
-        user, temp_user = self.make_candidate()
+    def test_passed_exam_creates_local_account_with_source_and_required_values(self):
+        user, candidate = self.make_candidate()
 
-        account, created = ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
+        account = ensure_centre_user_account_for_pass(
+            candidate, user, username="main-reference"
         )
 
-        self.assertTrue(created)
+        self.assertEqual(CentreUserAccount.objects.count(), 1)
         self.assertEqual(account.user_id, user.pk)
-        self.assertEqual(account.owner_centre, temp_user.name)
+        self.assertEqual(account.source_system, "sscentrepreneur")
+        self.assertEqual(account.source_candidate_id, candidate.pk)
+        self.assertEqual(account.mobile, 9876543210)
+        self.assertEqual(account.centre_phone_number, 9876543210)
         self.assertEqual(account.state, "kerala")
         self.assertEqual(account.rural_areas, "panchayat")
-        self.assertEqual(account.another_name, "Parent")
-        self.assertEqual(CentreUserAccount.objects.count(), 1)
+        self.assertEqual(account.exam_status, "Passed")
 
-    def test_missing_pan_is_persisted_as_blank_for_not_null_column(self):
-        user, temp_user = self.make_candidate()
+    def test_repeated_pass_callback_is_idempotent_and_preserves_valid_data(self):
+        user, candidate = self.make_candidate()
+        first = ensure_centre_user_account_for_pass(candidate, user, username="first-ref")
+        first.email = "existing@example.com"
+        first.save(update_fields=["email"])
 
-        account, created = ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
-        )
+        second = ensure_centre_user_account_for_pass(candidate, user, username="second-ref")
 
-        self.assertTrue(created)
-        self.assertEqual(account.pan_card_number, "")
-        self.assertEqual(
-            CentreUserAccount.objects.get(pk=account.pk).pan_card_number, ""
-        )
-
-    def test_repeated_pass_callback_is_idempotent(self):
-        user, temp_user = self.make_candidate()
-
-        first, first_created = ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
-        )
-        first.another_name = "Existing Parent"
-        first.pan_card_number = "ABCDE1234F"
-        first.save(update_fields=["another_name", "pan_card_number"])
-        temp_user.another_name = None
-        temp_user.save(update_fields=["another_name"])
-        second, second_created = ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-2"
-        )
-
-        self.assertTrue(first_created)
-        self.assertFalse(second_created)
         self.assertEqual(first.pk, second.pk)
         self.assertEqual(CentreUserAccount.objects.count(), 1)
-        self.assertEqual(second.username, "centre-1")
-        self.assertEqual(second.another_name, "Existing Parent")
-        self.assertEqual(second.pan_card_number, "ABCDE1234F")
-
-    def test_duplicate_user_does_not_create_second_account(self):
-        user, temp_user = self.make_candidate()
-        ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
-        )
-        ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
-        )
-
-        self.assertEqual(CentreUserAccount.objects.filter(user=user).count(), 1)
+        self.assertEqual(second.email, "existing@example.com")
+        self.assertEqual(second.username, "first-ref")
 
     def test_missing_optional_fields_do_not_block_valid_creation(self):
-        user, temp_user = self.make_candidate(another_name=None)
-        temp_user.photo = None
-        temp_user.save(update_fields=["another_name", "photo"])
-
-        account, created = ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
+        user, candidate = self.make_candidate(
+            another_name="",
+            panchayat="",
+            ward_number="",
+            local_body="",
+            address="Address fallback",
         )
 
-        self.assertTrue(created)
-        self.assertEqual(account.another_name, "")
-        self.assertFalse(account.photo)
+        account = ensure_centre_user_account_for_pass(candidate, user)
 
-    def test_invalid_required_data_gives_safe_error(self):
-        user, temp_user = self.make_candidate(mobile="not-a-mobile")
+        self.assertIsNotNone(account.pk)
+        self.assertEqual(account.location, "Address fallback")
+
+    def test_invalid_required_data_returns_safe_error_without_a_partial_row(self):
+        user, candidate = self.make_candidate(mobile="not-a-mobile")
 
         with self.assertRaises(LocalCentreUserAccountError):
-            ensure_centre_user_account_for_pass(
-                user=user, temp_user=temp_user, username="centre-1"
-            )
+            ensure_centre_user_account_for_pass(candidate, user)
 
-        self.assertFalse(CentreUserAccount.objects.filter(user=user).exists())
+        self.assertFalse(CentreUserAccount.objects.exists())
 
-    def test_integrity_error_gives_safe_error(self):
-        user, temp_user = self.make_candidate()
+    def test_integrity_error_is_not_swallowed_or_left_as_a_partial_account(self):
+        user, candidate = self.make_candidate()
 
-        with patch.object(
-            CentreUserAccount,
-            "save",
-            side_effect=IntegrityError("duplicate key"),
-        ):
+        with patch.object(CentreUserAccount, "save", side_effect=IntegrityError):
             with self.assertRaises(LocalCentreUserAccountError):
-                ensure_centre_user_account_for_pass(
-                    user=user, temp_user=temp_user, username="centre-1"
-                )
+                ensure_centre_user_account_for_pass(candidate, user)
 
-        self.assertFalse(CentreUserAccount.objects.filter(user=user).exists())
+        self.assertFalse(CentreUserAccount.objects.exists())
 
-    def test_transaction_rollback_does_not_silently_lose_local_account(self):
-        user, temp_user = self.make_candidate()
+    def test_duplicate_source_candidate_does_not_create_a_second_account(self):
+        user, candidate = self.make_candidate()
+        first = ensure_centre_user_account_for_pass(candidate, user)
 
-        with self.assertRaises(RuntimeError):
-            with transaction.atomic():
-                ensure_centre_user_account_for_pass(
-                    user=user, temp_user=temp_user, username="centre-1"
-                )
-                raise RuntimeError("test rollback")
+        second = ensure_centre_user_account_for_pass(candidate, user)
 
-        self.assertFalse(CentreUserAccount.objects.filter(user=user).exists())
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(CentreUserAccount.objects.filter(source_candidate_id=candidate.pk).count(), 1)
 
-    def test_new_account_appears_in_correct_local_list(self):
-        user, temp_user = self.make_candidate()
-        ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
-        )
-
-        self.assertTrue(
-            CentreUserAccount.objects.filter(
-                user=user, state="kerala", district=temp_user.district
-            ).exists()
-        )
-
-    def test_company_branch_financial_year_scope_is_not_removed(self):
-        user, temp_user = self.make_candidate()
-        ensure_centre_user_account_for_pass(
-            user=user, temp_user=temp_user, username="centre-1"
-        )
-
-        self.assertNotIn("company", CentreUserAccount._meta.fields_map)
-        self.assertNotIn("branch", CentreUserAccount._meta.fields_map)
-        self.assertNotIn("financial_year", CentreUserAccount._meta.fields_map)
-
-
-class MainExamLocalAccountRepairTests(TestCase):
-    def make_candidate(self):
-        user = get_user_model().objects.create_user(
-            username="exam-candidate", email="exam@example.com", password="test-password"
-        )
-        temp_user = TemporaryUser.objects.create(
-            user=user,
-            name="Exam Candidate",
-            mobile="9876543210",
-            email="exam@example.com",
-            state="Kerala",
-            district="Ernakulam",
-            local_body="Panchayath",
-            panchayat="Sample Panchayat",
-            ward_number="1",
-            gender="male",
-            aadhaar_number="123456789012",
-            address="Sample address",
-        )
-        question = MainExamQuestion.objects.create(question_text="Pass question")
-        option = MainExamOption.objects.create(
-            question=question, option="Correct", is_correct=True
-        )
-        return user, temp_user, question, option
-
-    def test_main_exam_pass_creates_local_account_without_main_registration(self):
-        user, temp_user, question, option = self.make_candidate()
-        client = self.client
-        client.force_login(user)
-        session = client.session
-        session["exam_questions"] = [question.pk]
-        session.save()
-
-        with patch("exam.views.main_email_send"), patch(
-            "exam.views.sync_qualified_user"
-        ) as sync:
-            sync.return_value.success = True
-            response = client.post(
-                "/exam/main-exam/",
-                {f"question_{question.pk}": option.pk},
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(CentreUserAccount.objects.filter(user=user).exists())
-        self.assertTrue(
-            MainExamProgress.objects.filter(user=user, status="Passed").exists()
-        )
-        sync.assert_called_once_with(temp_user)
-        self.assertFalse(MainExamRegistration.objects.filter(user=user).exists())
-
-    def test_repeated_main_exam_pass_callback_repairs_without_duplicate(self):
-        user, temp_user, question, option = self.make_candidate()
+    def test_repeated_pass_post_repairs_a_missing_local_account(self):
+        user, candidate = self.make_candidate()
         MainExamProgress.objects.create(
             user=user,
-            attempt_number=1,
-            correct_answers=1,
-            total_questions=1,
             status="Passed",
+            total_questions=50,
+            correct_answers=40,
+            attempt_number=1,
+            completed_at=timezone.now(),
         )
-        client = self.client
-        client.force_login(user)
-        session = client.session
-        session["exam_questions"] = [question.pk]
-        session.save()
+        request = RequestFactory().post("/exam/main-exam/")
+        request.user = user
+        SessionMiddleware(lambda current_request: None).process_request(request)
+        request._messages = FallbackStorage(request)
 
-        response = client.post(
-            "/exam/main-exam/",
-            {f"question_{question.pk}": option.pk},
-        )
+        from . import views
+
+        response = views.main_exam(request)
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(CentreUserAccount.objects.filter(user=user).count(), 1)
+        self.assertEqual(
+            CentreUserAccount.objects.get(user=user).source_candidate_id,
+            candidate.pk,
+        )
 
-    def test_missing_required_data_fails_safely_and_is_logged(self):
-        user, temp_user, question, option = self.make_candidate()
-        temp_user.mobile = "invalid"
-        temp_user.save(update_fields=["mobile"])
-        client = self.client
-        client.force_login(user)
-        session = client.session
-        session["exam_questions"] = [question.pk]
-        session.save()
+    def test_pass_creates_local_account_even_without_main_exam_registration(self):
+        user, candidate = self.make_candidate()
+        question = MainExamQuestion.objects.create(question_text="Question")
+        option = MainExamOption.objects.create(
+            question=question, option="Correct", is_correct=True
+        )
+        request = RequestFactory().post(
+            "/exam/main-exam/", {f"question_{question.pk}": str(option.pk)}
+        )
+        request.user = user
+        SessionMiddleware(lambda current_request: None).process_request(request)
+        request.session["exam_questions"] = [question.pk]
+        request._messages = FallbackStorage(request)
 
-        with patch("exam.views.main_email_send"), patch(
-            "exam.views.sync_qualified_user"
-        ) as sync, self.assertLogs("exam.views", level="ERROR") as logs:
-            response = client.post(
-                "/exam/main-exam/",
-                {f"question_{question.pk}": option.pk},
-            )
+        from . import views
+
+        with patch.object(views, "main_email_send"), patch.object(
+            views,
+            "sync_qualified_user",
+            return_value=SimpleNamespace(success=True),
+        ):
+            response = views.main_exam(request)
 
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(CentreUserAccount.objects.filter(user=user).exists())
-        sync.assert_not_called()
-        self.assertIn(f"user_id={user.pk}", "\n".join(logs.output))
-        self.assertIn(f"candidate_id={temp_user.pk}", "\n".join(logs.output))
+        self.assertEqual(CentreUserAccount.objects.filter(user=user).count(), 1)
+        self.assertTrue(TemporaryUser.objects.get(pk=candidate.pk).main_exam_passed)
+
+    def test_new_account_is_visible_in_list_with_existing_filters_intact(self):
+        user, candidate = self.make_candidate()
+        account = ensure_centre_user_account_for_pass(candidate, user)
+
+        list_view = AdminCentreUserListView()
+        list_view.request = RequestFactory().get("/head-office/franchise/list/")
+        self.assertIn(account.pk, list_view.get_queryset().values_list("pk", flat=True))
+
+        scoped_request = RequestFactory().get(
+            "/super-dashboard/centres/", {"state": "kerala", "status": "pending"}
+        )
+        self.assertIn(account.pk, _centre_queryset(scoped_request).values_list("pk", flat=True))

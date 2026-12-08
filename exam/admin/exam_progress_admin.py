@@ -3,7 +3,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from exam.models import MainExamProgress, TecExamProgress
+from exam.models import MainExamExemption, MainExamProgress, TecExamProgress
 
 
 class ExamCategoryFilter(admin.SimpleListFilter):
@@ -59,8 +59,66 @@ class MainExamProgressAdmin(admin.ModelAdmin):
     user_email.short_description = "Email"
 
 
+@admin.register(MainExamExemption)
+class MainExamExemptionAdmin(admin.ModelAdmin):
+    list_display = (
+        "candidate_name",
+        "tec_number",
+        "status",
+        "approved_by_name",
+        "approved_at",
+        "centre_account_status",
+        "sync_status",
+        "email_status",
+    )
+    list_filter = ("status", "centre_account_status", "sync_status", "email_status")
+    search_fields = (
+        "tec_number",
+        "candidate__name",
+        "candidate__mobile",
+        "candidate__email",
+        "approved_by_name",
+        "submitted_by__username",
+    )
+    readonly_fields = (
+        "candidate",
+        "tec_number",
+        "status",
+        "details_verified",
+        "eligibility_confirmed",
+        "approved_by_name",
+        "exemption_reason",
+        "submitted_by",
+        "approved_at",
+        "centre_account_status",
+        "centre_account_id",
+        "centre_account_message",
+        "sync_status",
+        "sync_message",
+        "sync_attempted_at",
+        "email_status",
+        "email_message",
+        "email_sent_at",
+        "updated_at",
+    )
+    list_per_page = 20
+    ordering = ("-approved_at", "-id")
+    fieldsets = (
+        ("Approval", {"fields": ("candidate", "tec_number", "status", "approved_by_name", "approved_at", "submitted_by", "exemption_reason")}),
+        ("Confirmations", {"fields": ("details_verified", "eligibility_confirmed")}),
+        ("Fulfilment status", {"fields": ("centre_account_status", "centre_account_id", "centre_account_message", "sync_status", "sync_message", "sync_attempted_at", "email_status", "email_message", "email_sent_at", "updated_at")}),
+    )
 
+    def candidate_name(self, obj):
+        return obj.candidate.name
 
+    candidate_name.short_description = "Candidate"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 @admin.register(TecExamProgress)
 class TecExamProgressAdmin(admin.ModelAdmin):

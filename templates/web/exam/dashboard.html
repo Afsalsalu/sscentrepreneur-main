@@ -210,58 +210,42 @@
                                 </tr>
                             </thead>
                             <tbody>
-                              {% if tec_certificate_status %}
-                                <tr>
-                                  <td>Download TEC Certificate</td>
-                                  <td>
+                              <tr>
+                                <td><strong>TEC</strong><br>{{ tec_status }}</td>
+                                <td>
+                                  {% if tec_certificate_status %}
                                     <a href="{% url 'exam:certificate_view' %}" target="_blank">View Certificate</a>
-                                  </td>
-                                </tr>
-                                {% endif %}
-                                {% if progress %}
-                                    {% for entry in progress %}
-                                    <tr>
-                                        <td>Download Main Certificate</td>
-                                        <td>
-                                            {% if entry.status == 'Passed' %}
-                                                {% if profile.certificate_paid %}
-                                                <a href="{% url 'exam:main_certificate' %}" target="_blank">View Certificate</a>
-                                                {% else %}
-                                                    {% if profile.details_filled %}
-                                                      <p>Please complete your details to proceed.</p>
-                                                      <a href="{% url 'exam:details_entry' %}" class="btn btn-primary">
-                                                          Complete Your Details
-                                                      </a>
-                                                    {% else %}
-                                                      <p>You have successfully passed the SSC Main Exam! Your certificate will be available for download within few days.</p>
-                                                    {% endif %}
-                                                {% endif %}
-                                            {% elif entry.status == 'Failed Attempt 1' %}
-                                                <span class="blue">Your 1st attempt failed. You have 2 chances remaining.</span>
-                                            {% elif entry.status == 'Failed Attempt 2' %}
-                                                <span class="blue">Your 2nd attempt failed. You have 1 chance remaining.</span>
-                                            {% elif entry.status == 'Failed Attempt 3' %}
-                                                <span class="red">You have failed the exam three times. No more attempts are available.</span>
-                                            {% elif entry.status == 'In Progress' %}
-                                                <span class="blue">Your exam is in progress.</span>
-                                                <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Continue Exam</a>
-                                            {% else %}
-                                                <span class="blue">Exam not attempted. Please complete the assessment to take the exam.</span>
-                                            {% endif %}
-                                            {% if retry_exam and forloop.first %}
-                                                <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Retry Exam</a>
-                                            {% endif %}
-                                        </td>
-                                    </tr>
-                                    {% endfor %}
-                                {% else %}
-                                    <tr>
-                                        <td colspan="1">Exam not attempted. Please complete the assessment and take the exam.</td>
-                                        <td><a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Start Exam</a></td>
-                                    </tr>
-                                {% endif %}
+                                  {% else %}
+                                    <a href="{% url 'exam:assessments' %}">Open Assessments</a>
+                                  {% endif %}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td><strong>Main Exam</strong><br>{{ main_exam_status }}</td>
+                                <td>
+                                  {% if main_exam_exempted %}
+                                    <div>Centre account: {{ exemption_centre_account_status|default:"Pending" }}</div>
+                                    <div>SSCEGOV sync: {{ exemption_sync_status|default:"Pending" }}</div>
+                                    <div>Email: {{ exemption_email_status|default:"Pending" }}</div>
+                                  {% elif main_exam_passed %}
+                                    {% if profile.certificate_paid %}
+                                      <a href="{% url 'exam:main_certificate' %}" target="_blank">View Certificate</a>
+                                    {% else %}
+                                      <span>Certificate payment pending.</span>
+                                    {% endif %}
+                                  {% elif main_exam_active %}
+                                    <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Continue Exam</a>
+                                  {% elif main_exam_retry_allowed %}
+                                    <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Retry Exam</a>
+                                  {% elif main_exam_start_allowed %}
+                                    <a href="{% url 'exam:main_exam' %}" class="btn btn-primary">Start Exam</a>
+                                  {% else %}
+                                    <span>No action available.</span>
+                                  {% endif %}
+                                </td>
+                              </tr>
                             </tbody>
-                        </table>
+                          </table>
                         
                         </div>
                       </div>
