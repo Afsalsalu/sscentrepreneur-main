@@ -1,10 +1,19 @@
+import json
+from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.utils import timezone
 from django.urls import reverse
 
-from integrations.services import SyncResult, build_exempted_user_payload
+from integrations.services import (
+    SyncResult,
+    build_exempted_user_payload,
+    build_qualified_user_payload,
+    sync_exempted_user,
+)
 from web.models import CentreUserAccount
 
 from .exemptions import (
@@ -152,7 +161,7 @@ class MainExamExemptionTests(TestCase):
         self.assertEqual(result.email_status, MainExamExemption.EMAIL_SENT)
         email_mock.assert_called_once()
         account = CentreUserAccount.objects.get(pk=result.centre_account_id)
-        self.assertEqual(account.exam_status, "Exempted")
+        self.assertEqual(account.exam_status, "Passed")
         self.assertIsNone(account.exam_completed_at)
         self.assertFalse(MainExamProgress.objects.filter(user=self.source_user).exists())
 
@@ -185,14 +194,130 @@ class MainExamExemptionTests(TestCase):
         self.assertIn("existing", result.email_message)
         email_mock.assert_not_called()
 
-    def test_exemption_payload_is_not_a_fabricated_pass(self):
+    def test_exemption_payload_uses_receiver_qualification_contract(self):
         exemption = self.approve().exemption
         payload = build_exempted_user_payload(self.candidate, exemption)
 
-        self.assertEqual(payload["exam_status"], "Exempted")
+        self.assertEqual(payload["exam_status"], "Passed")
         self.assertEqual(payload["qualification_type"], "main_exam_exemption")
+        self.assertEqual(payload["approved_at"], exemption.approved_at.isoformat())
+        self.assertTrue(timezone.is_aware(exemption.approved_at))
+        self.assertEqual(
+            payload["exemption_metadata"],
+            {
+                "reason": exemption.exemption_reason,
+                "reference": f"sscentrepreneur:main-exam-exemption:{exemption.pk}",
+                "approved_by": exemption.approved_by_name,
+            },
+        )
         self.assertNotIn("exam_completed_at", payload)
         self.assertNotIn("marks", payload)
+        self.assertNotIn("exemption", payload)
+
+    def test_normal_pass_payload_keeps_recorded_completion_and_no_exemption_type(self):
+        completed_at = timezone.now() - timedelta(hours=2)
+        MainExamProgress.objects.create(
+            user=self.source_user,
+            status="Passed",
+            total_questions=10,
+            correct_answers=8,
+            attempt_number=1,
+            completed_at=completed_at,
+        )
+
+        payload = build_qualified_user_payload(self.candidate)
+
+        self.assertEqual(payload["exam_status"], "Passed")
+        self.assertEqual(payload["exam_completed_at"], completed_at.isoformat())
+        self.assertNotIn("qualification_type", payload)
+        self.assertNotIn("exemption_metadata", payload)
+
+    @override_settings(
+        SSCEGOV_SYNC_ENDPOINT="https://receiver.example.test/sync",
+        SSCEGOV_INTEGRATION_API_KEY="test-api-key",
+        SSCEGOV_INTEGRATION_HMAC_SECRET="test-hmac-secret",
+    )
+    @patch("integrations.services.requests.post")
+    def test_exemption_sync_requires_actual_receiver_confirmation(self, post_mock):
+        exemption = self.approve().exemption
+        post_mock.return_value.status_code = 200
+
+        for response_data, expected_message in (
+            ({"ok": True, "account_ready": True}, "valid centre_user_id"),
+            ({"ok": True, "account_ready": False, "centre_user_id": 41}, "readiness"),
+            ({"ok": False, "account_ready": True, "centre_user_id": 41}, "confirm"),
+        ):
+            post_mock.return_value.json.return_value = response_data
+            result = sync_exempted_user(self.candidate, exemption)
+            self.assertFalse(result.success)
+            self.assertIn(expected_message, result.message)
+
+        post_mock.return_value.json.return_value = {
+            "ok": True,
+            "account_ready": True,
+            "centre_user_id": 41,
+        }
+        result = sync_exempted_user(self.candidate, exemption)
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.http_status, 200)
+        request_payload = json.loads(post_mock.call_args.kwargs["data"])
+        self.assertEqual(request_payload["qualification_type"], "main_exam_exemption")
+        self.assertEqual(
+            post_mock.call_args.kwargs["headers"]["X-SSCEGOV-Idempotency-Key"],
+            f"sscentrepreneur:main-exam-exemption:{exemption.pk}",
+        )
+
+    @override_settings(
+        SSCEGOV_SYNC_ENDPOINT="https://receiver.example.test/sync",
+        SSCEGOV_INTEGRATION_API_KEY="test-api-key",
+        SSCEGOV_INTEGRATION_HMAC_SECRET="test-hmac-secret",
+    )
+    @patch("exam.views.main_email_send", return_value=True)
+    @patch("integrations.services.requests.post")
+    def test_invalid_receiver_response_does_not_complete_sync_or_send_email(
+        self, post_mock, email_mock
+    ):
+        exemption = self.approve().exemption
+        post_mock.return_value.status_code = 200
+        post_mock.return_value.json.return_value = {
+            "ok": True,
+            "account_ready": False,
+            "centre_user_id": 41,
+        }
+
+        result = process_exemption(exemption.pk)
+
+        self.assertEqual(result.sync_status, MainExamExemption.SYNC_FAILED)
+        self.assertEqual(result.email_status, MainExamExemption.EMAIL_PENDING)
+        email_mock.assert_not_called()
+
+    @patch("exam.views.main_email_send", return_value=True)
+    @patch("exam.exemptions.sync_exempted_user")
+    def test_repeated_exemption_request_reuses_account_and_email(self, sync_mock, email_mock):
+        sync_mock.return_value = SyncResult(True, "succeeded", "ready", 200)
+        first = self.approve().exemption
+
+        process_exemption(first.pk)
+        second = self.approve(approved_by_name="Second click")
+        process_exemption(second.exemption.pk)
+
+        self.assertEqual(first.pk, second.exemption.pk)
+        self.assertEqual(CentreUserAccount.objects.filter(user=self.source_user).count(), 1)
+        self.assertEqual(MainExamProgress.objects.filter(user=self.source_user).count(), 0)
+        self.assertEqual(email_mock.call_count, 1)
+        self.assertEqual(sync_mock.call_count, 1)
+
+    @patch("exam.exemptions.sync_exempted_user")
+    def test_admin_marks_exemption_as_passed_and_approved_without_exam(self, sync_mock):
+        sync_mock.return_value = SyncResult(True, "succeeded", "ready", 200)
+        exemption = self.approve().exemption
+        process_exemption(exemption.pk)
+        account = CentreUserAccount.objects.get()
+        account_admin = admin.site._registry[CentreUserAccount]
+
+        self.assertEqual(account_admin.qualification_status(account), "Passed")
+        self.assertEqual(account_admin.qualified_by(account), "Approved Without Exam")
 
     @patch("exam.views.razorpay.Client")
     def test_candidate_dashboard_shows_exemption_and_separate_fulfilment_statuses(self, razorpay_client):

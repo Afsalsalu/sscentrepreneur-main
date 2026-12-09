@@ -27,6 +27,33 @@ class SyncResult:
     ambiguous: bool = False
 
 
+def _aware_isoformat(value):
+    """Return a saved approval timestamp with an explicit timezone offset."""
+    if value is None:
+        raise NotQualifiedError('Approved exemption has no approval timestamp')
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, timezone.get_current_timezone())
+    return value.isoformat()
+
+
+def _exemption_reference(exemption):
+    """Return the stable cross-system reference for one approval record."""
+    if not getattr(exemption, 'pk', None):
+        raise NotQualifiedError('Approved exemption has no stable reference')
+    return f'sscentrepreneur:main-exam-exemption:{exemption.pk}'
+
+
+def _valid_centre_user_id(value):
+    """Accept only a positive integer receiver account identifier."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value > 0
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip()) > 0
+    return False
+
+
 def _normalise_mobile(value):
     digits = ''.join(ch for ch in str(value or '') if ch.isdigit())
     if len(digits) != 10:
@@ -197,7 +224,12 @@ def sync_qualified_user(source):
 
 
 def build_exempted_user_payload(candidate: TemporaryUser, exemption):
-    """Build the explicit exemption contract; this never claims an exam pass."""
+    """Build the receiver contract for an approved exemption.
+
+    The receiver represents the resulting centre qualification as Passed and
+    uses ``qualification_type`` plus ``exemption_metadata`` to distinguish it
+    from a real Main Exam pass. No exam completion timestamp is sent here.
+    """
     source_user = candidate.user
     if source_user is None:
         raise NotQualifiedError('Candidate has no source authentication user')
@@ -244,14 +276,13 @@ def build_exempted_user_payload(candidate: TemporaryUser, exemption):
             'location': location,
         },
         'aadhaar_number': str(candidate.aadhaar_number or ''),
-        'exam_status': 'Exempted',
+        'exam_status': 'Passed',
         'qualification_type': 'main_exam_exemption',
-        'exemption': {
-            'id': exemption.pk,
-            'tec_number': exemption.tec_number,
-            'approved_by_name': exemption.approved_by_name,
-            'approved_at': exemption.approved_at.isoformat(),
+        'approved_at': _aware_isoformat(exemption.approved_at),
+        'exemption_metadata': {
             'reason': exemption.exemption_reason,
+            'reference': _exemption_reference(exemption),
+            'approved_by': exemption.approved_by_name,
         },
         'password_hash': password_hash,
     }
@@ -319,12 +350,33 @@ def sync_exempted_user(candidate: TemporaryUser, exemption):
         try:
             response_data = response.json()
         except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
-            response_data = {}
-        if response_data.get('ready') is False or response_data.get('account_ready') is False:
+            response_data = None
+        if not isinstance(response_data, dict):
             return SyncResult(
                 False,
                 'failed',
-                'SSCEGOV accepted the request but has not confirmed account readiness',
+                'SSCEGOV returned a non-JSON exemption response',
+                response.status_code,
+            )
+        if response_data.get('ok') is not True:
+            return SyncResult(
+                False,
+                'failed',
+                'SSCEGOV did not confirm the exemption request',
+                response.status_code,
+            )
+        if response_data.get('account_ready') is not True:
+            return SyncResult(
+                False,
+                'failed',
+                'SSCEGOV did not confirm centre account readiness',
+                response.status_code,
+            )
+        if not _valid_centre_user_id(response_data.get('centre_user_id')):
+            return SyncResult(
+                False,
+                'failed',
+                'SSCEGOV did not return a valid centre_user_id',
                 response.status_code,
             )
         return SyncResult(

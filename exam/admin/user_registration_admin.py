@@ -3,7 +3,13 @@ from django.contrib import admin, messages
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html
 
-from exam.models import TemporaryUser, UserRegistration, DocumentValidation
+from exam.models import (
+    DocumentValidation,
+    MainExamExemption,
+    MainExamProgress,
+    TemporaryUser,
+    UserRegistration,
+)
 
 
 @admin.register(UserRegistration)
@@ -271,11 +277,13 @@ class RegistrationPanchayatAdmin(admin.ModelAdmin):
 class TemporaryUserAdmin(admin.ModelAdmin):
     list_display = (
         "name", "mobile", "email", "state", "district", "certificate_paid_status",
-        "certificate_downloaded_status", "view_user_link", "registration_date"
+        "certificate_downloaded_status", "qualification_status", "qualified_by",
+        "view_user_link", "registration_date"
     )
     readonly_fields = (
         "name", "mobile", "email", "state", "district", "certificate_paid",
-        "certificate_downloaded", "registration_date", "view_user_link"
+        "certificate_downloaded", "registration_date", "view_user_link",
+        "qualification_status", "qualified_by"
     )
     list_filter = ("state", "district", "gender", "certificate_paid", "certificate_downloaded")
     search_fields = ("name", "mobile", "email", "state", "district")
@@ -285,6 +293,7 @@ class TemporaryUserAdmin(admin.ModelAdmin):
         ("Location Details", {"fields": ("state", "district", "panchayat", "ward_number")} ),
         ("Documents", {"fields": ("cheque_passbook",)} ),
         ("Payment & Certificate", {"fields": ("payment", "certificate_paid", "certificate_downloaded")} ),
+        ("Qualification", {"fields": ("qualification_status", "qualified_by")} ),
         ("Other Information", {"fields": ("registration_date", )}),
     )
     actions = [
@@ -307,6 +316,32 @@ class TemporaryUserAdmin(admin.ModelAdmin):
     def certificate_downloaded_status(self, obj):
         return format_html('<span style="color: {};"><b>{}</b></span>', "green" if obj.certificate_downloaded else "red", "Downloaded" if obj.certificate_downloaded else "Not Downloaded")
     certificate_downloaded_status.short_description = "Certificate Downloaded Status"
+
+    def _approved_exemption(self, obj):
+        return MainExamExemption.objects.filter(
+            candidate_id=obj.pk,
+            status=MainExamExemption.STATUS_APPROVED,
+        ).first()
+
+    def qualification_status(self, obj):
+        if self._approved_exemption(obj) or MainExamProgress.objects.filter(
+            user_id=obj.user_id, status="Passed"
+        ).exists():
+            return "Passed"
+        return "Not passed"
+
+    qualification_status.short_description = "Qualification Status"
+
+    def qualified_by(self, obj):
+        if self._approved_exemption(obj):
+            return "Approved Without Exam"
+        if MainExamProgress.objects.filter(
+            user_id=obj.user_id, status="Passed"
+        ).exists():
+            return "Main Exam"
+        return "—"
+
+    qualified_by.short_description = "Qualified By"
 
     def view_user_link(self, obj):
         if obj.user:

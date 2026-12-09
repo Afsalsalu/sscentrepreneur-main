@@ -418,6 +418,8 @@ class CentreUserAccountAdmin(admin.ModelAdmin):
         "email",
         "state",
         "district",
+        "qualification_status",
+        "qualified_by",
         "is_active",
         "last_login",
         "certificate_paid_link",
@@ -442,7 +444,12 @@ class CentreUserAccountAdmin(admin.ModelAdmin):
     ordering = ("-id",)
 
     # Readonly fields
-    readonly_fields = ("formatted_id", "last_login")
+    readonly_fields = (
+        "formatted_id",
+        "last_login",
+        "qualification_status",
+        "qualified_by",
+    )
 
     # Fieldsets for organizing fields
     fieldsets = (
@@ -507,6 +514,10 @@ class CentreUserAccountAdmin(admin.ModelAdmin):
             "Certificate Info",
             {"fields": ("certificate_paid", "certificate_downloaded")},
         ),
+        (
+            "Qualification",
+            {"fields": ("qualification_status", "qualified_by")},
+        ),
     )
 
     # Custom actions
@@ -531,6 +542,40 @@ class CentreUserAccountAdmin(admin.ModelAdmin):
         return format_html('<span style="color: red;">Not Paid</span>')
 
     certificate_paid_link.short_description = "Certificate Status"
+
+    def _approved_exemption(self, obj):
+        from exam.models import MainExamExemption
+
+        queryset = MainExamExemption.objects.filter(
+            status=MainExamExemption.STATUS_APPROVED
+        )
+        if obj.source_candidate_id:
+            return queryset.filter(candidate_id=obj.source_candidate_id).first()
+        if obj.user_id:
+            return queryset.filter(candidate__user_id=obj.user_id).first()
+        return None
+
+    def qualification_status(self, obj):
+        if self._approved_exemption(obj):
+            return "Passed"
+        return obj.exam_status or "Not available"
+
+    qualification_status.short_description = "Qualification Status"
+    qualification_status.admin_order_field = "exam_status"
+
+    def qualified_by(self, obj):
+        if self._approved_exemption(obj):
+            return "Approved Without Exam"
+        if obj.user_id:
+            from exam.models import MainExamProgress
+
+            if MainExamProgress.objects.filter(
+                user_id=obj.user_id, status="Passed"
+            ).exists():
+                return "Main Exam"
+        return "—"
+
+    qualified_by.short_description = "Qualified By"
 
     def photo_tag(self, obj):
         if obj.photo:

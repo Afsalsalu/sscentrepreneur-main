@@ -2349,7 +2349,7 @@ def main_email_send(user_registration):
 
     api_instance = _get_brevo_transactional_emails_api()
     if api_instance is None:
-        return
+        return False
 
     email_data = SendSmtpEmail(
         to=[{"email": user_registration.email}],
@@ -2364,8 +2364,10 @@ def main_email_send(user_registration):
     try:
         api_response = api_instance.send_transac_email(email_data)
         print("Email sent successfully:", api_response)
+        return True
     except ApiException as e:
         print(f"Exception when sending email: {e}\n")
+        return False
 
 
 def generate_main_username():

@@ -53,6 +53,7 @@ def _candidate_values(
     completed_at=None,
     *,
     exam_status="Passed",
+    populate_completion=True,
 ):
     owner_name = str(candidate.name or "").strip()
     if not owner_name:
@@ -94,7 +95,9 @@ def _candidate_values(
         "source_candidate_id": candidate.pk,
         "exam_status": exam_status,
         "exam_completed_at": (
-            completed_at or timezone.now() if exam_status == "Passed" else completed_at
+            completed_at or timezone.now()
+            if exam_status == "Passed" and populate_completion
+            else completed_at
         ),
         "is_approved": False,
         "is_olduser": False,
@@ -143,6 +146,7 @@ def _ensure_account(
     *,
     exam_status="Passed",
     update_exam_status=True,
+    populate_completion=True,
 ):
     values = _candidate_values(
         candidate,
@@ -150,6 +154,7 @@ def _ensure_account(
         username,
         completed_at,
         exam_status=exam_status,
+        populate_completion=populate_completion,
     )
     with transaction.atomic():
         account = _find_existing(source_user, candidate)
@@ -173,7 +178,10 @@ def _ensure_account(
             current = getattr(account, field)
             should_update = (
                 field == "exam_status"
-                and update_exam_status
+                and (
+                    update_exam_status
+                    or (exam_status == "Passed" and current == "Exempted")
+                )
                 and current != value
             )
             if not should_update:
@@ -206,15 +214,16 @@ def ensure_centre_user_account_for_pass(candidate, source_user, username="", com
 def ensure_centre_user_account_for_exemption(
     candidate, source_user, username="", completed_at=None
 ):
-    """Create/repair a local account without fabricating a passed exam."""
+    """Create/repair a qualified account without fabricating exam completion."""
     try:
         return _ensure_account(
             candidate,
             source_user,
             username,
             completed_at,
-            exam_status="Exempted",
+            exam_status="Passed",
             update_exam_status=False,
+            populate_completion=False,
         )
     except ValidationError as exc:
         raise LocalCentreUserAccountError("local CentreUserAccount validation failed") from exc
@@ -225,8 +234,9 @@ def ensure_centre_user_account_for_exemption(
                 source_user,
                 username,
                 completed_at,
-                exam_status="Exempted",
+                exam_status="Passed",
                 update_exam_status=False,
+                populate_completion=False,
             )
         except (ValidationError, IntegrityError, LocalCentreUserAccountError) as exc:
             raise LocalCentreUserAccountError(
