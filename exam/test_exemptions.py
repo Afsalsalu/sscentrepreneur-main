@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from django.urls import reverse
@@ -163,6 +164,42 @@ class MainExamExemptionTests(TestCase):
         account = CentreUserAccount.objects.get(pk=result.centre_account_id)
         self.assertEqual(account.exam_status, "Passed")
         self.assertIsNone(account.exam_completed_at)
+        self.assertFalse(MainExamProgress.objects.filter(user=self.source_user).exists())
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="credentials@example.test",
+    )
+    @patch("exam.exemptions.sync_exempted_user")
+    def test_approval_and_retry_email_use_configured_backend_and_reuse_credentials(
+        self, sync_mock
+    ):
+        sync_mock.return_value = SyncResult(True, "succeeded", "ready", 200)
+
+        with patch("exam.views.send_mail", side_effect=RuntimeError("temporary failure")):
+            with self.captureOnCommitCallbacks(execute=True):
+                outcome = self.approve(schedule_processing=True)
+
+        exemption = MainExamExemption.objects.get(pk=outcome.exemption.pk)
+        account = CentreUserAccount.objects.get(pk=exemption.centre_account_id)
+        original_account_id = account.pk
+        original_password_hash = self.source_user.password
+        original_username = self.source_user.username
+        self.assertEqual(exemption.email_status, MainExamExemption.EMAIL_FAILED)
+        self.assertEqual(len(mail.outbox), 0)
+
+        result = process_exemption(exemption.pk, stage="email")
+
+        self.assertEqual(result.email_status, MainExamExemption.EMAIL_SENT)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.candidate.email])
+        self.assertEqual(mail.outbox[0].from_email, "credentials@example.test")
+        self.assertEqual(CentreUserAccount.objects.get().pk, original_account_id)
+        self.assertEqual(self.source_user.password, original_password_hash)
+        self.assertEqual(self.source_user.username, original_username)
+        self.assertTrue(
+            MainExamRegistration.objects.get(user=self.source_user).is_mail_send
+        )
         self.assertFalse(MainExamProgress.objects.filter(user=self.source_user).exists())
 
     @patch("exam.exemptions.sync_exempted_user")

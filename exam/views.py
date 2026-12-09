@@ -21,12 +21,14 @@ from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, OperationalError, transaction
+from django.core.mail import send_mail
 # from easy_pdf.views import PDFView
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.templatetags.static import static
 from django.utils import timezone
+from django.utils.html import strip_tags
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
@@ -2347,26 +2349,22 @@ def main_email_send(user_registration):
         f"<p>Best regards,<br>The SSC Team</p>"
     )
 
-    api_instance = _get_brevo_transactional_emails_api()
-    if api_instance is None:
-        return False
-
-    email_data = SendSmtpEmail(
-        to=[{"email": user_registration.email}],
-        subject=subject,
-        html_content=html_content,
-        sender={
-            "name": "Samatwa Service Centre",
-            "email": "samatwaservicecenter.gov.in@gmail.com",
-        },
-    )
-
     try:
-        api_response = api_instance.send_transac_email(email_data)
-        print("Email sent successfully:", api_response)
-        return True
-    except ApiException as e:
-        print(f"Exception when sending email: {e}\n")
+        sent_count = send_mail(
+            subject,
+            strip_tags(html_content),
+            settings.DEFAULT_FROM_EMAIL,
+            [user_registration.email],
+            html_message=html_content,
+            fail_silently=False,
+        )
+        return bool(sent_count)
+    except Exception as exc:
+        logger.exception(
+            "Main Exam credentials email failed recipient=%s error_type=%s",
+            user_registration.email,
+            type(exc).__name__,
+        )
         return False
 
 
