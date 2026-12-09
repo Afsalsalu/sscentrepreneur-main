@@ -336,12 +336,16 @@ class MainExamExemptionTests(TestCase):
     @patch("exam.exemptions.process_exemption")
     def test_super_dashboard_single_and_bulk_routes_are_post_only_and_audited(self, process_mock):
         self.client.force_login(self.approver)
+        list_response = self.client.get(reverse("web:super_exam_exemptions"))
+        self.assertContains(list_response, "super-exemption-table")
+        self.assertContains(list_response, "Bulk approval review")
         detail_url = reverse(
             "web:super_exam_exemption_detail", kwargs={"pk": self.candidate.pk}
         )
         response = self.client.get(detail_url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Approve Without Exam")
+        self.assertContains(response, "Required confirmations")
 
         bulk_response = self.client.post(
             reverse("web:super_exam_exemption_bulk_approve"),

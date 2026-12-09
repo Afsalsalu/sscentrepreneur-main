@@ -370,7 +370,13 @@ class SuperExamExemptionsView(SuperExemptionPageMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         rows = [_exemption_row(candidate) for candidate in _exemption_candidate_queryset(self.request)[:100]]
-        context.update({"rows": rows, "search": self.request.GET.get("q", "")})
+        context.update(
+            {
+                "rows": rows,
+                "pending_rows": [row for row in rows if not row["exemption"]],
+                "search": self.request.GET.get("q", ""),
+            }
+        )
         return context
 
 

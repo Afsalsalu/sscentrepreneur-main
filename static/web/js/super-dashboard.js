@@ -146,11 +146,33 @@
         updateState();
     }
 
+    function initBulkExemptionReview() {
+        var form = document.querySelector("[data-bulk-exemption-form]");
+        if (!form) return;
+        form.querySelectorAll("[data-bulk-review-card]").forEach(function (card) {
+            var selector = card.querySelector("[data-bulk-select]");
+            if (!selector) return;
+            var fields = card.querySelectorAll("[data-bulk-field]");
+            function updateState() {
+                var selected = selector.checked;
+                fields.forEach(function (field) {
+                    field.disabled = !selected;
+                    if (selected) field.setAttribute("required", "required");
+                    else field.removeAttribute("required");
+                });
+                card.classList.toggle("is-selected", selected);
+            }
+            selector.addEventListener("change", updateState);
+            updateState();
+        });
+    }
+
     initIcons();
     initSidebar();
     initUserMenu();
     initSearch();
     initRangeForm();
+    initBulkExemptionReview();
     renderLineChart("#registrationTrendChart", readJson("registration-chart-data"), "#4f82ee");
     renderLineChart("#paymentTrendChart", readJson("payment-chart-data"), "#25ad86");
     renderDonutChart("#centreStatusChart", readJson("centre-status-chart-data"));

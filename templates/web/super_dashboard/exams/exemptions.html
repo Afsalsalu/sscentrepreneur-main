@@ -7,40 +7,65 @@
         <div class="super-list-filters__actions"><button class="super-button super-button--primary" type="submit">Search</button><a href="{% url 'web:super_exam_exemptions' %}" class="super-button super-button--ghost">Reset</a></div>
     </form>
 </section>
-<form method="post" action="{% url 'web:super_exam_exemption_bulk_approve' %}">
+<section class="super-card super-list-card">
+    <div class="super-card__header"><div><p class="super-section-kicker">Exam operations · Exemptions</p><h3>Candidate review queue</h3><p>Review a candidate before recording an approval. Approval details are captured on the Review page.</p></div><span class="super-count-pill">{{ rows|length }} result{{ rows|length|pluralize }}</span></div>
+    <div class="super-table-wrap super-table-wrap--data">
+        <table class="super-table super-data-table super-exemption-table">
+            <thead><tr><th>Candidate / TEC number</th><th>TEC pass status</th><th>Document status</th><th>Approval status</th><th>Review</th></tr></thead>
+            <tbody>
+            {% for row in rows %}
+                <tr class="super-data-row">
+                    <td data-label="Candidate / TEC number"><a href="{{ row.detail_url }}" class="super-table__primary">{{ row.candidate.name }}</a><small>{{ row.registration.username|default:"TEC number unavailable" }}</small></td>
+                    <td data-label="TEC pass status"><span class="super-status super-status--{% if row.tec_passed_count >= 5 %}success{% else %}warning{% endif %}"><i data-lucide="circle"></i>{{ row.tec_passed_count }}/5 passed</span></td>
+                    <td data-label="Document status"><span class="super-status super-status--{% if row.document_verified %}success{% else %}danger{% endif %}"><i data-lucide="circle"></i>{% if row.document_verified %}Verified{% else %}Not recorded{% endif %}</span></td>
+                    <td data-label="Approval status">
+                        {% if row.exemption %}
+                            <span class="super-status super-status--success"><i data-lucide="circle"></i>Approved</span>
+                            <small>By {{ row.exemption.approved_by_name }} · {{ row.exemption.approved_at|date:"d M Y, h:i A" }}</small>
+                        {% else %}
+                            <span class="super-status super-status--{% if row.eligibility_reasons %}warning{% else %}muted{% endif %}"><i data-lucide="circle"></i>Needs review</span>
+                            {% if row.eligibility_reasons %}<small class="super-table__warning">Unavailable: {% for reason in row.eligibility_reasons %}{{ reason }}{% if not forloop.last %} {% endif %}{% endfor %}</small>{% else %}<small>Ready for review</small>{% endif %}
+                        {% endif %}
+                    </td>
+                    <td data-label="Review"><a href="{{ row.detail_url }}" class="super-button super-button--mini">Review <i data-lucide="arrow-up-right"></i></a></td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="5"><div class="super-empty-state"><span class="super-empty-state__icon"><i data-lucide="inbox"></i></span><strong>No TEC-registered candidates found</strong><p>Search by TEC Number or candidate identity details.</p></div></td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<form method="post" action="{% url 'web:super_exam_exemption_bulk_approve' %}" data-bulk-exemption-form>
     {% csrf_token %}
-    <section class="super-card super-list-card">
-        <div class="super-card__header"><div><p class="super-section-kicker">Exam operations · Exemptions</p><h3>Candidate review queue</h3><p>Select candidates only after reviewing each row. Every selected row needs its own staff name, reason and review confirmation.</p></div><span class="super-count-pill">{{ rows|length }} result{{ rows|length|pluralize }}</span></div>
-        <div class="super-table-wrap super-table-wrap--data">
-            <table class="super-table super-data-table">
-                <thead><tr><th>Select</th><th>Candidate / TEC</th><th>Details</th><th>TEC / Documents</th><th>Approval</th><th>Actions</th></tr></thead>
-                <tbody>
-                {% for row in rows %}
-                    <tr class="super-data-row">
-                        <td data-label="Select">
-                            {% if not row.exemption %}<input type="checkbox" name="candidate_ids" value="{{ row.candidate.pk }}" aria-label="Select {{ row.candidate.name }}"><label><input type="checkbox" name="details_verified_{{ row.candidate.pk }}"> Details verified</label><label><input type="checkbox" name="eligibility_confirmed_{{ row.candidate.pk }}"> Eligibility confirmed</label>{% else %}<span class="super-status super-status--success">Approved</span>{% endif %}
-                        </td>
-                        <td data-label="Candidate / TEC"><a href="{{ row.detail_url }}" class="super-table__primary">{{ row.candidate.name }}</a><br><small>{{ row.registration.username|default:"TEC number unavailable" }}</small></td>
-                        <td data-label="Details">{{ row.candidate.mobile }}<br>{{ row.candidate.email }}<br>{{ row.candidate.state }} · {{ row.candidate.district }}</td>
-                        <td data-label="TEC / Documents">{{ row.tec_passed_count }}/5 TEC passed<br>{% if row.document_verified %}Documents recorded{% else %}Documents not recorded{% endif %}</td>
-                        <td data-label="Approval">
-                            {% if row.exemption %}
-                                <strong>{{ row.exemption.get_status_display }}</strong><br><small>By {{ row.exemption.approved_by_name }}<br>{{ row.exemption.approved_at|date:"d M Y, h:i A" }}</small>
-                            {% else %}
-                                <label class="super-field"><span class="sr-only">Approved By (Staff Name)</span><input type="text" name="approved_by_name_{{ row.candidate.pk }}" placeholder="Approved By (Staff Name)"></label>
-                                <label class="super-field"><span class="sr-only">Exemption Reason</span><textarea name="exemption_reason_{{ row.candidate.pk }}" rows="2" placeholder="Exemption Reason"></textarea></label>
-                                {% if row.centre_account %}<small>Existing centre account: {{ row.centre_account.username|default:"username unavailable" }} ({{ row.centre_account.exam_status|default:"status unavailable" }})</small>{% endif %}{% if row.eligibility_reasons %}<small>{% for reason in row.eligibility_reasons %}{{ reason }}{% if not forloop.last %} {% endif %}{% endfor %}</small>{% else %}<small>Eligible for staff review.</small>{% endif %}
-                            {% endif %}
-                        </td>
-                        <td data-label="Actions"><a href="{{ row.detail_url }}" class="super-button super-button--mini">Review <i data-lucide="arrow-up-right"></i></a></td>
-                    </tr>
-                {% empty %}
-                    <tr><td colspan="6"><div class="super-empty-state"><span class="super-empty-state__icon"><i data-lucide="inbox"></i></span><strong>No TEC-registered candidates found</strong><p>Search by TEC Number or candidate identity details.</p></div></td></tr>
-                {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% if rows %}<div class="super-card__footer"><button class="super-button super-button--primary" type="submit">Approve selected reviewed candidates</button></div>{% endif %}
+    <section class="super-card super-bulk-review">
+        <div class="super-card__header"><div><p class="super-section-kicker">Dedicated review area</p><h3>Bulk approval review</h3><p>Select only candidates you have reviewed. Each selected candidate needs their own staff name, reason, and two confirmations.</p></div><span class="super-card__status"><i data-lucide="shield-check"></i>Audited action</span></div>
+        {% if pending_rows %}
+            <div class="super-bulk-review__grid">
+            {% for row in pending_rows %}
+                <article class="super-bulk-review__candidate{% if row.eligibility_reasons %} is-unavailable{% endif %}" data-bulk-review-card>
+                    <div class="super-bulk-review__candidate-head">
+                        <div><p class="super-section-kicker">Candidate</p><h4>{{ row.candidate.name }}</h4><span class="super-table__mono">{{ row.registration.username|default:"TEC number unavailable" }}</span></div>
+                        {% if row.eligibility_reasons %}<span class="super-status super-status--warning"><i data-lucide="circle-alert"></i>Unavailable</span>{% else %}<label class="super-check super-check--select"><input type="checkbox" name="candidate_ids" value="{{ row.candidate.pk }}" data-bulk-select aria-label="Select {{ row.candidate.name }} for bulk approval"><span>Select for approval</span></label>{% endif %}
+                    </div>
+                    <div class="super-bulk-review__facts"><span>TEC pass status <strong>{{ row.tec_passed_count }}/5</strong></span><span>Document status <strong>{% if row.document_verified %}Verified{% else %}Not recorded{% endif %}</strong></span></div>
+                    {% if row.eligibility_reasons %}
+                        <div class="super-message super-message--warning super-bulk-review__unavailable" role="status"><i data-lucide="circle-alert"></i><div><strong>Approval unavailable</strong><ul>{% for reason in row.eligibility_reasons %}<li>{{ reason }}</li>{% endfor %}</ul><a href="{{ row.detail_url }}" class="super-text-link">Review prerequisites</a></div></div>
+                    {% else %}
+                        <div class="super-bulk-review__fields">
+                            <label class="super-form-field"><span>Approved By (Staff Name)</span><input type="text" name="approved_by_name_{{ row.candidate.pk }}" data-bulk-field disabled></label>
+                            <label class="super-form-field super-form-field--full"><span>Exemption Reason</span><textarea name="exemption_reason_{{ row.candidate.pk }}" rows="3" data-bulk-field disabled></textarea></label>
+                            <div class="super-confirmation-list super-form-field--full"><p class="super-form-label">Required confirmations</p><label class="super-form-field super-form-field--check"><input type="checkbox" name="details_verified_{{ row.candidate.pk }}" data-bulk-field disabled><span>I verified the candidate’s registered details.</span></label><label class="super-form-field super-form-field--check"><input type="checkbox" name="eligibility_confirmed_{{ row.candidate.pk }}" data-bulk-field disabled><span>I confirmed this candidate qualifies for a Main Exam exemption.</span></label></div>
+                        </div>
+                    {% endif %}
+                </article>
+            {% endfor %}
+            </div>
+            <div class="super-form-actions"><button class="super-button super-button--primary" type="submit"><i data-lucide="check-check"></i>Approve selected reviewed candidates</button></div>
+        {% else %}
+            <div class="super-empty-state super-bulk-review__empty"><span class="super-empty-state__icon"><i data-lucide="badge-check"></i></span><strong>All candidates have been reviewed</strong><p>New eligible candidates will appear here for a dedicated bulk review.</p></div>
+        {% endif %}
     </section>
 </form>
 {% endblock %}
