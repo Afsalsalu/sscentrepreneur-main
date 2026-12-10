@@ -71,7 +71,7 @@ def exemption_ineligibility_reasons(candidate):
         reasons.append("All five TEC assessments must be passed.")
 
     if not DocumentValidation.objects.filter(
-        user=candidate, status=DocumentValidation.STATUS_VERIFIED
+        user=candidate, status__in=DocumentValidation.VERIFIED_STATUSES
     ).exists():
         reasons.append("Document verification is not complete.")
 

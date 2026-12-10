@@ -7,7 +7,7 @@ and payment secrets that are needed by the public exam flows.
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import CharField, Count, F, Q, Sum
 from django.db.models.expressions import RawSQL
@@ -54,6 +54,7 @@ from .super_dashboard_pages import (
     SuperDocumentQueueView,
     SuperExamRegistrationsView,
     SuperMainExamView,
+    SuperStaffReviewMixin,
     _apply_date_filter,
     _format_inr,
     _format_number,
@@ -246,7 +247,7 @@ class SuperDocumentValidationsView(SuperDocumentQueueView):
     active_nav = "validation"
 
 
-class SuperDocumentValidationDecisionView(SuperDashboardPageMixin, View):
+class SuperDocumentValidationDecisionView(SuperStaffReviewMixin, View):
     """Record an audited staff decision without exposing identity data."""
 
     active_nav = "validation"
@@ -254,7 +255,9 @@ class SuperDocumentValidationDecisionView(SuperDashboardPageMixin, View):
 
     def post(self, request, pk, *args, **kwargs):
         decision = (request.POST.get("decision") or "").strip().lower()
-        if decision not in {"verify", "rescan"}:
+        if decision != "manual_approve" and not request.user.is_superuser:
+            raise PermissionDenied
+        if decision not in {"verify", "rescan", "manual_approve"}:
             messages.error(request, "Choose a valid document-validation decision.")
             return redirect("web:super_document_validations")
 
@@ -270,7 +273,17 @@ class SuperDocumentValidationDecisionView(SuperDashboardPageMixin, View):
                 )
                 return redirect("web:super_document_validations")
 
-            if decision == "verify":
+            if decision == "manual_approve":
+                if request.POST.get("confirm_checks") != "on":
+                    messages.error(
+                        request,
+                        "Confirm the document checks before approving manually.",
+                    )
+                    return redirect("web:super_document_validations")
+                validation.status = DocumentValidation.STATUS_MANUAL_VERIFIED
+                validation.status_reason = "manual_staff_verified"
+                messages.success(request, "Document validation approved manually.")
+            elif decision == "verify":
                 if not validation.signature_verified_at:
                     messages.error(
                         request,
@@ -399,7 +412,7 @@ def _exemption_row(candidate):
     ).first()
     document_verified = bool(
         document_validation
-        and document_validation.status == DocumentValidation.STATUS_VERIFIED
+        and document_validation.status in DocumentValidation.VERIFIED_STATUSES
     )
     reasons = exemption_ineligibility_reasons(candidate) if not exemption else []
     return {
@@ -465,7 +478,7 @@ class SuperExamExemptionDetailView(SuperExemptionPageMixin, TemplateView):
                 "exemption": exemption,
                 "document_verified": bool(
                     document_validation
-                    and document_validation.status == DocumentValidation.STATUS_VERIFIED
+                    and document_validation.status in DocumentValidation.VERIFIED_STATUSES
                 ),
                 "document_status": (
                     document_validation.get_status_display()

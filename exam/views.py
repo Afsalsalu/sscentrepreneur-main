@@ -1315,7 +1315,7 @@ def main_exam(request):
 
     candidate = TemporaryUser.objects.filter(user=request.user).first()
     if candidate and not DocumentValidation.objects.filter(
-        user=candidate, status=DocumentValidation.STATUS_VERIFIED
+        user=candidate, status__in=DocumentValidation.VERIFIED_STATUSES
     ).exists():
         messages.info(request, "Complete document validation before entering the Main Exam.")
         return redirect("exam:document_validation")
@@ -2477,7 +2477,7 @@ def _document_validation_payload(validation):
 def document_validation(request):
     candidate = get_object_or_404(TemporaryUser, user=request.user)
     validation = DocumentValidation.objects.filter(user=candidate).first()
-    if validation and validation.status == DocumentValidation.STATUS_VERIFIED:
+    if validation and validation.status in DocumentValidation.VERIFIED_STATUSES:
         return redirect('exam:main_exam')
     return render(
         request,
@@ -2547,7 +2547,7 @@ def document_validation_scan(request):
             .first()
         )
         if validation and validation.status in {
-            DocumentValidation.STATUS_VERIFIED,
+            *DocumentValidation.VERIFIED_STATUSES,
             DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED,
         }:
             return JsonResponse(

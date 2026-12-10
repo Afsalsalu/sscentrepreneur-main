@@ -258,6 +258,18 @@ def _centre_row(centre):
     }
 
 
+class SuperStaffReviewMixin(SuperDashboardPageMixin):
+    """Document review pages are open to staff as well as superusers."""
+
+    def test_func(self):
+        user = self.request.user
+        return bool(
+            user.is_authenticated
+            and user.is_active
+            and (user.is_staff or user.is_superuser)
+        )
+
+
 class SuperCentreListView(SuperDashboardPageMixin, TemplateView):
     template_name = "web/super_dashboard/centres/list.html"
     page_title = "All Centres"
@@ -556,7 +568,7 @@ class SuperMainExamView(SuperDashboardPageMixin, TemplateView):
         return context
 
 
-class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
+class SuperDocumentQueueView(SuperStaffReviewMixin, TemplateView):
     template_name = "web/super_dashboard/exams/documents.html"
     page_title = "Document Validation"
     page_description = "Review document-validation status and audited staff decisions without exposing identity documents."
@@ -565,7 +577,7 @@ class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         validated_ids = DocumentValidation.objects.filter(
-            status=DocumentValidation.STATUS_VERIFIED
+            status__in=DocumentValidation.VERIFIED_STATUSES
         ).values("user_id")
         view = (self.request.GET.get("view") or "pending").strip()
         if view == "validated":
@@ -590,7 +602,7 @@ class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
             status = validation.get_status_display() if validation else "Pending"
             status_tone = (
                 "success"
-                if validation and validation.status == DocumentValidation.STATUS_VERIFIED
+                if validation and validation.status in DocumentValidation.VERIFIED_STATUSES
                 else "warning"
                 if validation and validation.status == DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED
                 else "danger"
@@ -617,7 +629,7 @@ class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
                 "search": search,
                 "view_filter": view,
                 "validated_count": DocumentValidation.objects.filter(
-                    status=DocumentValidation.STATUS_VERIFIED
+                    status__in=DocumentValidation.VERIFIED_STATUSES
                 ).count(),
                 "pending_count": TemporaryUser.objects.filter(payment=True).exclude(id__in=validated_ids).count(),
             }
@@ -694,7 +706,7 @@ def _candidate_registration(pk):
     )
 
 
-class SuperCandidateDetailView(SuperDashboardPageMixin, TemplateView):
+class SuperCandidateDetailView(SuperStaffReviewMixin, TemplateView):
     template_name = "web/super_dashboard/exams/candidate_detail.html"
     page_title = "Candidate detail"
     page_description = "A safe candidate record view using only fields present in the selected source model."
@@ -727,8 +739,14 @@ class SuperCandidateDetailView(SuperDashboardPageMixin, TemplateView):
             candidate = _candidate_registration(pk)
         if not candidate:
             raise Http404("Candidate record not found")
+        # Only candidate exam records have a document validation; a registration
+        # id must never be looked up as a TemporaryUser id.
+        validation = None
+        if source_label == "Candidate exam record":
+            validation = DocumentValidation.objects.filter(user_id=candidate["id"]).first()
         context.update(
             {
+                "validation": validation,
                 "candidate": candidate,
                 "candidate_source": source_label,
                 "source": source,

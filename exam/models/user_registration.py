@@ -189,11 +189,14 @@ class Resources(models.Model):
 class DocumentValidation(models.Model):
     STATUS_PENDING = "pending"
     STATUS_VERIFIED = "verified"
+    STATUS_MANUAL_VERIFIED = "manual_verified"
+    VERIFIED_STATUSES = (STATUS_VERIFIED, STATUS_MANUAL_VERIFIED)
     STATUS_RESCAN_REQUIRED = "rescan_required"
     STATUS_STAFF_REVIEW_REQUIRED = "staff_review_required"
     STATUS_CHOICES = (
         (STATUS_PENDING, "Pending"),
         (STATUS_VERIFIED, "Verified"),
+        (STATUS_MANUAL_VERIFIED, "Manually Verified"),
         (STATUS_RESCAN_REQUIRED, "Rescan Required"),
         (STATUS_STAFF_REVIEW_REQUIRED, "Staff Review Required"),
     )
