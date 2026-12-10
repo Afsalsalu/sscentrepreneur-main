@@ -101,6 +101,7 @@ from .super_dashboard_pages import (
     SuperWalletView,
 )
 from .super_dashboard_exam import (
+    SuperDocumentValidationDecisionView,
     SuperDocumentValidationsView,
     SuperExamCategoriesView,
     SuperExamCategoryDeleteView,
@@ -174,6 +175,7 @@ urlpatterns = [
     path("super-dashboard/exams/tec-progress/", SuperTecProgressView.as_view(), name="super_tec_progress"),
     path("super-dashboard/exams/documents/", SuperDocumentQueueView.as_view(), name="super_exam_documents"),
     path("super-dashboard/exams/document-validations/", SuperDocumentValidationsView.as_view(), name="super_document_validations"),
+    path("super-dashboard/exams/document-validations/<int:pk>/decision/", SuperDocumentValidationDecisionView.as_view(), name="super_document_validation_decision"),
     path("super-dashboard/exams/exam-validations/", SuperExamValidationsView.as_view(), name="super_exam_validations"),
     path("super-dashboard/exams/certificates/", SuperCertificateView.as_view(), name="super_exam_certificates"),
     path("super-dashboard/exams/categories/", SuperExamCategoriesView.as_view(), name="super_exam_categories"),

@@ -273,6 +273,15 @@ RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "54bep8rW085LCIk6rySSDcr2
 MAPBOX_ACCESS_TOKEN = config("MAPBOX_ACCESS_TOKEN", default="")
 BREVO_API_KEY = config("BREVO_API_KEY", default="")
 
+# Aadhaar Secure QR completion remains fail-closed until UIDAI supplies a
+# current verifier implementation, trusted certificate, and approved sample.
+AADHAAR_SECURE_QR_VERIFIER_READY = config(
+    "AADHAAR_SECURE_QR_VERIFIER_READY", cast=bool, default=False
+)
+AADHAAR_SECURE_QR_AUTO_COMPLETE = config(
+    "AADHAAR_SECURE_QR_AUTO_COMPLETE", cast=bool, default=False
+)
+
 
 # PSPDFKit API key
 PSPDFKIT_API_KEY = os.getenv("PSPDFKIT_API_KEY", "")

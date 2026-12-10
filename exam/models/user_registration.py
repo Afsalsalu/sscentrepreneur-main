@@ -187,9 +187,38 @@ class Resources(models.Model):
 
 
 class DocumentValidation(models.Model):
+    STATUS_PENDING = "pending"
+    STATUS_VERIFIED = "verified"
+    STATUS_RESCAN_REQUIRED = "rescan_required"
+    STATUS_STAFF_REVIEW_REQUIRED = "staff_review_required"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "Pending"),
+        (STATUS_VERIFIED, "Verified"),
+        (STATUS_RESCAN_REQUIRED, "Rescan Required"),
+        (STATUS_STAFF_REVIEW_REQUIRED, "Staff Review Required"),
+    )
+
     user = models.OneToOneField(TemporaryUser, on_delete=models.CASCADE, null=True, blank=True, unique=True)
     photo = models.ImageField(upload_to="document_validation/")
     aadhaar = models.ImageField(upload_to="document_validation/")
+    status = models.CharField(
+        max_length=32,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+    status_reason = models.CharField(max_length=64, blank=True, default="")
+    consent_given_at = models.DateTimeField(null=True, blank=True)
+    consent_version = models.CharField(max_length=32, blank=True, default="")
+    scan_attempts = models.PositiveIntegerField(default=0)
+    signature_verified_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="document_validation_reviews",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
 
 
 class ExamValidation(models.Model):

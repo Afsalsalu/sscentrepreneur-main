@@ -283,13 +283,13 @@ class TemporaryUserAdmin(admin.ModelAdmin):
     readonly_fields = (
         "name", "mobile", "email", "state", "district", "certificate_paid",
         "certificate_downloaded", "registration_date", "view_user_link",
-        "qualification_status", "qualified_by"
+        "qualification_status", "qualified_by", "aadhaar_masked"
     )
     list_filter = ("state", "district", "gender", "certificate_paid", "certificate_downloaded")
     search_fields = ("name", "mobile", "email", "state", "district")
     ordering = ("-registration_date",)
     fieldsets = (
-        ("Personal Information", {"fields": ("name", "another_name", "mobile", "email", "date_of_birth", "gender", "aadhaar_number", "address", "photo")} ),
+        ("Personal Information", {"fields": ("name", "another_name", "mobile", "email", "date_of_birth", "gender", "aadhaar_masked", "address", "photo")} ),
         ("Location Details", {"fields": ("state", "district", "panchayat", "ward_number")} ),
         ("Documents", {"fields": ("cheque_passbook",)} ),
         ("Payment & Certificate", {"fields": ("payment", "certificate_paid", "certificate_downloaded")} ),
@@ -300,6 +300,11 @@ class TemporaryUserAdmin(admin.ModelAdmin):
         "mark_certificate_paid",
         "mark_certificate_unpaid",
     ]
+
+    @admin.display(description="Aadhaar (masked)")
+    def aadhaar_masked(self, obj):
+        digits = "".join(character for character in str(obj.aadhaar_number or "") if character.isdigit())
+        return f"XXXX-XXXX-{digits[-4:]}" if len(digits) >= 4 else "Not available"
 
     def mark_certificate_paid(self, request, queryset):
         queryset.update(certificate_paid=True)
@@ -378,9 +383,9 @@ admin.site.register(Resources, ResourcesAdmin)
 
 @admin.register(DocumentValidation)
 class DocumentValidationAdmin(admin.ModelAdmin):
-    list_display = ('user', 'photo', 'aadhaar')
+    list_display = ('user', 'status', 'status_reason', 'reviewed_by', 'reviewed_at')
     search_fields = ('user__email', 'user__username')  # Adjust based on TemporaryUser fields
-    list_filter = ('user',)
+    list_filter = ('status',)
 
     def get_queryset(self, request):
         """Ensure admin sees all related user data."""

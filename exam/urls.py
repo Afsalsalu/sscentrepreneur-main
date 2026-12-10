@@ -69,6 +69,7 @@ urlpatterns = [
     path("resources/", views.resources, name="resources"),
 
     path("document_validation/", views.document_validation, name="document_validation"),
+    path("document_validation/scan/", views.document_validation_scan, name="document_validation_scan"),
     path('upload/', views.upload_images, name='upload_images'),
     path('capture_image/', views.capture_image, name='capture_image'),
 

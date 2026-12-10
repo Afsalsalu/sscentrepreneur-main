@@ -17,7 +17,7 @@
                 <tr class="super-data-row">
                     <td data-label="Candidate / TEC number"><a href="{{ row.detail_url }}" class="super-table__primary">{{ row.candidate.name }}</a><small>{{ row.registration.username|default:"TEC number unavailable" }}</small></td>
                     <td data-label="TEC pass status"><span class="super-status super-status--{% if row.tec_passed_count >= 5 %}success{% else %}warning{% endif %}"><i data-lucide="circle"></i>{{ row.tec_passed_count }}/5 passed</span></td>
-                    <td data-label="Document status"><span class="super-status super-status--{% if row.document_verified %}success{% else %}danger{% endif %}"><i data-lucide="circle"></i>{% if row.document_verified %}Verified{% else %}Not recorded{% endif %}</span></td>
+                    <td data-label="Document status"><span class="super-status super-status--{% if row.document_verified %}success{% elif row.document_status == 'Staff Review Required' %}warning{% else %}danger{% endif %}"><i data-lucide="circle"></i>{{ row.document_status }}</span></td>
                     <td data-label="Approval status">
                         {% if row.exemption %}
                             <span class="super-status super-status--success"><i data-lucide="circle"></i>Approved</span>
@@ -49,7 +49,7 @@
                         <div><p class="super-section-kicker">Candidate</p><h4>{{ row.candidate.name }}</h4><span class="super-table__mono">{{ row.registration.username|default:"TEC number unavailable" }}</span></div>
                         {% if row.eligibility_reasons %}<span class="super-status super-status--warning"><i data-lucide="circle-alert"></i>Unavailable</span>{% else %}<label class="super-check super-check--select"><input type="checkbox" name="candidate_ids" value="{{ row.candidate.pk }}" data-bulk-select aria-label="Select {{ row.candidate.name }} for bulk approval"><span>Select for approval</span></label>{% endif %}
                     </div>
-                    <div class="super-bulk-review__facts"><span>TEC pass status <strong>{{ row.tec_passed_count }}/5</strong></span><span>Document status <strong>{% if row.document_verified %}Verified{% else %}Not recorded{% endif %}</strong></span></div>
+                    <div class="super-bulk-review__facts"><span>TEC pass status <strong>{{ row.tec_passed_count }}/5</strong></span><span>Document status <strong>{{ row.document_status }}</strong></span></div>
                     {% if row.eligibility_reasons %}
                         <div class="super-message super-message--warning super-bulk-review__unavailable" role="status"><i data-lucide="circle-alert"></i><div><strong>Approval unavailable</strong><ul>{% for reason in row.eligibility_reasons %}<li>{{ reason }}</li>{% endfor %}</ul><a href="{{ row.detail_url }}" class="super-text-link">Review prerequisites</a></div></div>
                     {% else %}

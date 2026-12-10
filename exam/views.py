@@ -16,6 +16,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login
 from django.contrib.auth import login as auth_login
 from django.contrib.auth import logout
+from django.contrib.auth.decorators import login_required
 # from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
@@ -26,10 +27,12 @@ from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.templatetags.static import static
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 from sib_api_v3_sdk import ApiClient, Configuration
 from sib_api_v3_sdk.api import transactional_emails_api
 from sib_api_v3_sdk.models import SendSmtpEmail
@@ -1310,6 +1313,13 @@ def main_exam(request):
             messages.info(request, "You have already passed the exam.")
         return redirect("exam:dashboard")
 
+    candidate = TemporaryUser.objects.filter(user=request.user).first()
+    if candidate and not DocumentValidation.objects.filter(
+        user=candidate, status=DocumentValidation.STATUS_VERIFIED
+    ).exists():
+        messages.info(request, "Complete document validation before entering the Main Exam.")
+        return redirect("exam:document_validation")
+
     if request.method == "POST":
         attempt = _get_or_create_main_exam_attempt(request)
         if attempt is None:
@@ -2442,37 +2452,150 @@ def resources(request):
 
 
 from .models.user_registration import DocumentValidation
-import base64
-from django.core.files.base import ContentFile
+from .document_validation import (
+    CONSENT_VERSION,
+    MAX_SCAN_REQUEST_BYTES,
+    DocumentScanInputError,
+    decode_capture_data_url,
+    decode_qr_payload,
+    evaluate_secure_qr,
+    ScanDecision,
+)
+
+
+def _document_validation_payload(validation):
+    status = validation.status if validation else DocumentValidation.STATUS_PENDING
+    labels = dict(DocumentValidation.STATUS_CHOICES)
+    return {
+        "status": status,
+        "status_label": labels.get(status, "Pending"),
+        "reason": validation.status_reason if validation else "",
+    }
+
+
+@login_required(login_url="exam:entrepreneur_userlogin")
 def document_validation(request):
-    user = request.user
-    user = get_object_or_404(TemporaryUser, user=user)
-    existing_data = DocumentValidation.objects.filter(user=user).filter().exists()
-    if existing_data:
+    candidate = get_object_or_404(TemporaryUser, user=request.user)
+    validation = DocumentValidation.objects.filter(user=candidate).first()
+    if validation and validation.status == DocumentValidation.STATUS_VERIFIED:
         return redirect('exam:main_exam')
-    return render(request, 'web/exam/document_validation.html')
+    return render(
+        request,
+        'web/exam/document_validation.html',
+        {
+            "validation": validation,
+            "validation_state": _document_validation_payload(validation),
+            "consent_version": CONSENT_VERSION,
+            "auto_complete_enabled": bool(
+                getattr(settings, "AADHAAR_SECURE_QR_AUTO_COMPLETE", False)
+            ),
+            "can_scan": not validation
+            or validation.status != DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED,
+        },
+    )
 
-@csrf_exempt
+
+@login_required
+@require_POST
 def upload_images(request):
-    if request.method == "POST":
-        aadhaar = request.POST.get("aadhaar_image")
-        photo = request.POST.get("user_image")
+    return JsonResponse(
+        {
+            "success": False,
+            "message": "Aadhaar Secure QR verification is required for document validation.",
+        },
+        status=410,
+    )
 
-        if aadhaar and photo:
-            format, aadhaar_str = aadhaar.split(';base64,')
-            format, user_str = photo.split(';base64,')
-            
-            aadhaar = ContentFile(base64.b64decode(aadhaar_str), name="aadhaar.jpg")
-            photo = ContentFile(base64.b64decode(user_str), name="user.jpg")
 
-            user = TemporaryUser.objects.get(user=request.user)
+@login_required
+@require_POST
+def document_validation_scan(request):
+    if len(request.body) > MAX_SCAN_REQUEST_BYTES:
+        return JsonResponse(
+            {"success": False, "message": "The scan request is too large."},
+            status=413,
+        )
 
-            DocumentValidation.objects.create(user=user, aadhaar=aadhaar, photo=photo)
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise DocumentScanInputError("The scan request is invalid.")
+        if payload.get("consent") is not True:
+            raise DocumentScanInputError("Consent is required before scanning.")
+        if payload.get("consent_version") != CONSENT_VERSION:
+            raise DocumentScanInputError("The consent version is not supported.")
 
-            return JsonResponse({"message": "Images uploaded successfully!" , 
-                                 "redirect_url": "/exam/main-exam/"}, status=201)
-    
-    return JsonResponse({"error": "Invalid request"}, status=400)
+        face_capture = decode_capture_data_url(
+            payload.get("face_image"), filename="candidate-face.jpg"
+        )
+        document_capture = decode_capture_data_url(
+            payload.get("document_image"), filename="candidate-document.jpg"
+        )
+        qr_payload = decode_qr_payload(
+            payload.get("qr_payload"), allow_unreadable=True
+        )
+    except (DocumentScanInputError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return JsonResponse({"success": False, "message": str(exc)}, status=400)
+
+    candidate = get_object_or_404(TemporaryUser, user=request.user)
+    now = timezone.now()
+    with transaction.atomic():
+        candidate = TemporaryUser.objects.select_for_update().get(pk=candidate.pk)
+        validation = (
+            DocumentValidation.objects.select_for_update()
+            .filter(user=candidate)
+            .first()
+        )
+        if validation and validation.status in {
+            DocumentValidation.STATUS_VERIFIED,
+            DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED,
+        }:
+            return JsonResponse(
+                {"success": True, **_document_validation_payload(validation)},
+                status=200,
+            )
+
+        if validation is None:
+            validation = DocumentValidation(
+                user=candidate,
+                status=DocumentValidation.STATUS_PENDING,
+            )
+
+        old_photo_name = validation.photo.name if validation.photo else ""
+        old_aadhaar_name = validation.aadhaar.name if validation.aadhaar else ""
+        validation.photo.save(
+            f"candidate_{candidate.pk}_face.jpg", face_capture, save=False
+        )
+        validation.aadhaar.save(
+            f"candidate_{candidate.pk}_document.jpg", document_capture, save=False
+        )
+        if old_photo_name and old_photo_name != validation.photo.name:
+            default_storage.delete(old_photo_name)
+        if old_aadhaar_name and old_aadhaar_name != validation.aadhaar.name:
+            default_storage.delete(old_aadhaar_name)
+
+        decision = (
+            ScanDecision(
+                DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED,
+                "qr_unreadable",
+            )
+            if qr_payload is None
+            else evaluate_secure_qr(candidate, qr_payload)
+        )
+        validation.status = decision.status
+        validation.status_reason = decision.reason
+        validation.consent_given_at = validation.consent_given_at or now
+        validation.consent_version = CONSENT_VERSION
+        validation.scan_attempts += 1
+        validation.signature_verified_at = now if decision.signature_verified else None
+        validation.reviewed_by = None
+        validation.reviewed_at = None
+        validation.save()
+
+    response = {"success": True, **_document_validation_payload(validation)}
+    if validation.status == DocumentValidation.STATUS_VERIFIED:
+        response["redirect_url"] = reverse("exam:main_exam")
+    return JsonResponse(response, status=200)
 
 import os
 from exam.models.user_registration import ExamValidation

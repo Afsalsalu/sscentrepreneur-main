@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from exam.models import MainExamOption, MainExamProgress, MainExamQuestion
-from exam.models.user_registration import TemporaryUser
+from exam.models.user_registration import DocumentValidation, TemporaryUser
 from web.models import CentreUserAccount
 
 
@@ -31,6 +31,12 @@ class MainExamPhase2Tests(TestCase):
             gender="male",
             aadhaar_number="123456789012",
             address="Sample address",
+        )
+        DocumentValidation.objects.create(
+            user=temp_user,
+            photo="document-validation/face.jpg",
+            aadhaar="document-validation/document.jpg",
+            status=DocumentValidation.STATUS_VERIFIED,
         )
         question = MainExamQuestion.objects.create(question_text="Assigned question")
         correct = MainExamOption.objects.create(

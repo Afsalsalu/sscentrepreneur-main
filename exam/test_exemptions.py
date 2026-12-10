@@ -68,6 +68,7 @@ class MainExamExemptionTests(TestCase):
             user=self.candidate,
             photo="document-validation/photo.jpg",
             aadhaar="document-validation/aadhaar.jpg",
+            status=DocumentValidation.STATUS_VERIFIED,
         )
         for number in range(5):
             category = ExamCategory.objects.create(

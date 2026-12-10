@@ -559,23 +559,25 @@ class SuperMainExamView(SuperDashboardPageMixin, TemplateView):
 class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
     template_name = "web/super_dashboard/exams/documents.html"
     page_title = "Document Validation"
-    page_description = "Review candidates who have paid but do not yet have a document-validation record."
+    page_description = "Review document-validation status and audited staff decisions without exposing identity documents."
     active_nav = "exams"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        validated_ids = DocumentValidation.objects.filter(user_id__isnull=False).values("user_id")
+        validated_ids = DocumentValidation.objects.filter(
+            status=DocumentValidation.STATUS_VERIFIED
+        ).values("user_id")
         view = (self.request.GET.get("view") or "pending").strip()
         if view == "validated":
-            queryset = TemporaryUser.objects.filter(id__in=validated_ids).values(
-                "id", "name", "mobile", "registration_date", "main_exam_passed"
-            )
+            queryset = TemporaryUser.objects.filter(
+                id__in=validated_ids
+            ).select_related("documentvalidation")
         else:
             view = "pending"
             queryset = (
                 TemporaryUser.objects.filter(payment=True)
                 .exclude(id__in=validated_ids)
-                .values("id", "name", "mobile", "registration_date", "main_exam_passed")
+                .select_related("documentvalidation")
             )
         search = (self.request.GET.get("q") or "").strip()
         if search:
@@ -584,15 +586,27 @@ class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
         pagination = _paginate(self.request, queryset)
         rows = []
         for candidate in pagination["page_obj"].object_list:
+            validation = getattr(candidate, "documentvalidation", None)
+            status = validation.get_status_display() if validation else "Pending"
+            status_tone = (
+                "success"
+                if validation and validation.status == DocumentValidation.STATUS_VERIFIED
+                else "warning"
+                if validation and validation.status == DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED
+                else "danger"
+                if validation and validation.status == DocumentValidation.STATUS_RESCAN_REQUIRED
+                else "muted"
+            )
             rows.append(
                 {
-                    "name": candidate["name"] or "Unnamed candidate",
-                    "mobile": candidate["mobile"] or "—",
-                    "registered_at": _human_datetime(candidate["registration_date"]),
-                    "exam_status": "Passed" if candidate["main_exam_passed"] else "Not passed",
-                    "status": "Validated" if view == "validated" else "Pending",
-                    "status_tone": "success" if view == "validated" else "warning",
-                    "url": reverse("web:super_candidate_detail", kwargs={"pk": candidate["id"]}) + "?source=temporary",
+                    "name": candidate.name or "Unnamed candidate",
+                    "mobile": candidate.mobile or "—",
+                    "registered_at": _human_datetime(candidate.registration_date),
+                    "exam_status": "Passed" if candidate.main_exam_passed else "Not passed",
+                    "status": status,
+                    "status_tone": status_tone,
+                    "validation": validation,
+                    "url": reverse("web:super_candidate_detail", kwargs={"pk": candidate.pk}) + "?source=temporary",
                 }
             )
         context.update(
@@ -602,7 +616,9 @@ class SuperDocumentQueueView(SuperDashboardPageMixin, TemplateView):
                 "list_count": pagination["count"],
                 "search": search,
                 "view_filter": view,
-                "validated_count": DocumentValidation.objects.count(),
+                "validated_count": DocumentValidation.objects.filter(
+                    status=DocumentValidation.STATUS_VERIFIED
+                ).count(),
                 "pending_count": TemporaryUser.objects.filter(payment=True).exclude(id__in=validated_ids).count(),
             }
         )

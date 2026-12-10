@@ -16,7 +16,7 @@ from .local_accounts import (
     LocalCentreUserAccountError,
     ensure_centre_user_account_for_pass,
 )
-from .models.user_registration import TemporaryUser
+from .models.user_registration import DocumentValidation, TemporaryUser
 from .models import MainExamOption, MainExamProgress, MainExamQuestion
 
 
@@ -45,7 +45,14 @@ class LocalCentreUserAccountTests(TestCase):
             "local_body": "Panchayath",
         }
         values.update(overrides)
-        return user, TemporaryUser.objects.create(**values)
+        candidate = TemporaryUser.objects.create(**values)
+        DocumentValidation.objects.create(
+            user=candidate,
+            photo="document-validation/face.jpg",
+            aadhaar="document-validation/document.jpg",
+            status=DocumentValidation.STATUS_VERIFIED,
+        )
+        return user, candidate
 
     def test_passed_exam_creates_local_account_with_source_and_required_values(self):
         user, candidate = self.make_candidate()

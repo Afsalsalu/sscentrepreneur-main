@@ -14,7 +14,9 @@ from django.db.models.expressions import RawSQL
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.text import slugify
+from django.views import View
 from django.views.generic import TemplateView
 
 from exam.constants import PaymentStatus
@@ -244,6 +246,58 @@ class SuperDocumentValidationsView(SuperDocumentQueueView):
     active_nav = "validation"
 
 
+class SuperDocumentValidationDecisionView(SuperDashboardPageMixin, View):
+    """Record an audited staff decision without exposing identity data."""
+
+    active_nav = "validation"
+    page_kicker = "Exam operations · Validation centre"
+
+    def post(self, request, pk, *args, **kwargs):
+        decision = (request.POST.get("decision") or "").strip().lower()
+        if decision not in {"verify", "rescan"}:
+            messages.error(request, "Choose a valid document-validation decision.")
+            return redirect("web:super_document_validations")
+
+        candidate = get_object_or_404(TemporaryUser, pk=pk)
+        with transaction.atomic():
+            validation = get_object_or_404(
+                DocumentValidation.objects.select_for_update(), user=candidate
+            )
+            if validation.status != DocumentValidation.STATUS_STAFF_REVIEW_REQUIRED:
+                messages.error(
+                    request,
+                    "Only records awaiting staff review can receive this decision.",
+                )
+                return redirect("web:super_document_validations")
+
+            if decision == "verify":
+                if not validation.signature_verified_at:
+                    messages.error(
+                        request,
+                        "This record has no verified Secure QR signature and cannot be approved.",
+                    )
+                    return redirect("web:super_document_validations")
+                validation.status = DocumentValidation.STATUS_VERIFIED
+                validation.status_reason = "staff_verified"
+                messages.success(request, "Document validation marked as verified.")
+            else:
+                validation.status = DocumentValidation.STATUS_RESCAN_REQUIRED
+                validation.status_reason = "staff_rescan_required"
+                messages.success(request, "A new document scan is required.")
+
+            validation.reviewed_by = request.user
+            validation.reviewed_at = timezone.now()
+            validation.save(
+                update_fields=[
+                    "status",
+                    "status_reason",
+                    "reviewed_by",
+                    "reviewed_at",
+                ]
+            )
+        return redirect("web:super_document_validations")
+
+
 class SuperExamValidationsView(SuperExamListMixin, TemplateView):
     template_name = "web/super_dashboard/exams/exam_validations.html"
     page_title = "Exam Validations"
@@ -338,11 +392,15 @@ def _exemption_candidate_queryset(request):
 def _exemption_row(candidate):
     registration = tec_registration_for(candidate)
     exemption = MainExamExemption.objects.filter(candidate=candidate).first()
+    document_validation = DocumentValidation.objects.filter(user=candidate).first()
     centre_account = CentreUserAccount.objects.filter(
         Q(user_id=candidate.user_id)
         | Q(source_system="sscentrepreneur", source_candidate_id=candidate.pk)
     ).first()
-    document_verified = DocumentValidation.objects.filter(user=candidate).exists()
+    document_verified = bool(
+        document_validation
+        and document_validation.status == DocumentValidation.STATUS_VERIFIED
+    )
     reasons = exemption_ineligibility_reasons(candidate) if not exemption else []
     return {
         "candidate": candidate,
@@ -350,6 +408,11 @@ def _exemption_row(candidate):
         "exemption": exemption,
         "centre_account": centre_account,
         "document_verified": document_verified,
+        "document_status": (
+            document_validation.get_status_display()
+            if document_validation
+            else "Pending"
+        ),
         "tec_passed_count": TecExamProgress.objects.filter(
             user=candidate, status="Passed"
         ).count(),
@@ -394,12 +457,21 @@ class SuperExamExemptionDetailView(SuperExemptionPageMixin, TemplateView):
         )
         registration = tec_registration_for(candidate)
         exemption = MainExamExemption.objects.filter(candidate=candidate).first()
+        document_validation = DocumentValidation.objects.filter(user=candidate).first()
         context.update(
             {
                 "candidate": candidate,
                 "registration": registration,
                 "exemption": exemption,
-                "document_verified": DocumentValidation.objects.filter(user=candidate).exists(),
+                "document_verified": bool(
+                    document_validation
+                    and document_validation.status == DocumentValidation.STATUS_VERIFIED
+                ),
+                "document_status": (
+                    document_validation.get_status_display()
+                    if document_validation
+                    else "Pending"
+                ),
                 "tec_passed_count": TecExamProgress.objects.filter(
                     user=candidate, status="Passed"
                 ).count(),
