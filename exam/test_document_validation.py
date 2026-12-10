@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .aadhaar_secure_qr import AadhaarQrIdentity, AadhaarSecureQrInvalid
-from .models import DocumentValidation
+from .models import DocumentValidation, MainExamQuestion
 from .models.user_registration import TemporaryUser
 
 
@@ -212,6 +212,16 @@ class DocumentValidationFlowTests(TestCase):
         self.assertEqual(validation.status, DocumentValidation.STATUS_VERIFIED)
         self.assertEqual(validation.reviewed_by_id, reviewer.pk)
         self.assertIsNotNone(validation.reviewed_at)
+
+        MainExamQuestion.objects.create(question_text="Staff-approved entry question")
+        self.client.force_login(self.user)
+        session = self.client.session
+        session["exam_questions"] = list(
+            MainExamQuestion.objects.values_list("pk", flat=True)
+        )
+        session.save()
+        main_exam = self.client.get(reverse("exam:main_exam"))
+        self.assertEqual(main_exam.status_code, 200)
 
     def test_main_exam_requires_verified_document(self):
         response = self.client.get(reverse("exam:main_exam"))
