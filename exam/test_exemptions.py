@@ -219,6 +219,41 @@ class MainExamExemptionTests(TestCase):
         self.assertIn(f"Username:</strong> {account.user.username}", email_data.html_content)
         self.assertIn(f"Password:</strong> {account.mobile}", email_data.html_content)
 
+    @patch("exam.views._get_brevo_transactional_emails_api")
+    def test_main_exam_credentials_logs_safe_brevo_error_details(self, brevo_factory):
+        account = ensure_centre_user_account_for_pass(
+            self.candidate, self.source_user, username="main-centre"
+        )
+        api_instance = brevo_factory.return_value
+        cases = (
+            (
+                400,
+                '{"code":"invalid_parameter\\nsecret","message":"do-not-log"}',
+                "400",
+                "invalid_parameter_secret",
+                "do-not-log",
+            ),
+            (None, "", "unavailable", "unavailable", ""),
+            (502, "not-json", "502", "unavailable", "not-json"),
+        )
+
+        for status, body, expected_status, expected_code, forbidden_text in cases:
+            with self.subTest(status=status, body=body):
+                api_exception = ApiException(status=status, reason="Brevo failure")
+                api_exception.body = body
+                api_instance.send_transac_email.side_effect = api_exception
+
+                with self.assertLogs("exam.views", level="WARNING") as captured:
+                    self.assertFalse(main_email_send(account))
+
+                log_message = "\n".join(captured.output)
+                self.assertIn(f"http_status={expected_status}", log_message)
+                self.assertIn(f"brevo_error_code={expected_code}", log_message)
+                self.assertIn("error_type=ApiException", log_message)
+                self.assertNotIn("candidate@example.com", log_message)
+                if forbidden_text:
+                    self.assertNotIn(forbidden_text, log_message)
+
     @patch("exam.exemptions.sync_exempted_user")
     def test_preexisting_account_is_reused_without_overwriting_exam_status(self, sync_mock):
         account = ensure_centre_user_account_for_pass(

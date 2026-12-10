@@ -73,6 +73,34 @@ def _get_brevo_transactional_emails_api():
     return transactional_emails_api.TransactionalEmailsApi(ApiClient(configuration))
 
 
+def _brevo_error_code_from_exception(exc):
+    """Return a bounded, log-safe Brevo error code without exposing response data."""
+    response_body = getattr(exc, "body", None)
+    if not response_body:
+        return "unavailable"
+
+    try:
+        if isinstance(response_body, (bytes, bytearray)):
+            response_body = response_body.decode("utf-8")
+        payload = (
+            json.loads(response_body)
+            if isinstance(response_body, str)
+            else response_body
+        )
+    except (TypeError, UnicodeDecodeError, ValueError):
+        return "unavailable"
+
+    if not isinstance(payload, dict):
+        return "unavailable"
+
+    raw_code = payload.get("code")
+    if not isinstance(raw_code, str) or not raw_code:
+        return "unavailable"
+
+    safe_code = re.sub(r"[^A-Za-z0-9_.-]", "_", raw_code).strip("_.-")
+    return safe_code[:64] or "unavailable"
+
+
 class UserRegistrationMixin:
     """
     A mixin to handle user registration-specific data in class-based views.
@@ -2366,9 +2394,14 @@ def main_email_send(user_registration):
         print("Email sent successfully:", api_response)
         return True
     except ApiException as exc:
+        http_status = getattr(exc, "status", None)
+        if not isinstance(http_status, int) or isinstance(http_status, bool):
+            http_status = "unavailable"
         logger.warning(
-            "Main Exam credentials email failed recipient=%s error_type=%s",
-            user_registration.email,
+            "Main Exam credentials email failed http_status=%s "
+            "brevo_error_code=%s error_type=%s",
+            http_status,
+            _brevo_error_code_from_exception(exc),
             type(exc).__name__,
         )
         return False
