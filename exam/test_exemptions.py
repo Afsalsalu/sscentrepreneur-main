@@ -4,11 +4,12 @@ from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from django.urls import reverse
+from sib_api_v3_sdk.rest import ApiException
 
+from exam.views import main_email_send
 from integrations.services import (
     SyncResult,
     build_exempted_user_payload,
@@ -166,19 +167,20 @@ class MainExamExemptionTests(TestCase):
         self.assertIsNone(account.exam_completed_at)
         self.assertFalse(MainExamProgress.objects.filter(user=self.source_user).exists())
 
-    @override_settings(
-        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-        DEFAULT_FROM_EMAIL="credentials@example.test",
-    )
+    @patch("exam.views._get_brevo_transactional_emails_api")
     @patch("exam.exemptions.sync_exempted_user")
-    def test_approval_and_retry_email_use_configured_backend_and_reuse_credentials(
-        self, sync_mock
+    def test_approval_and_retry_email_use_working_transport_and_reuse_credentials(
+        self, sync_mock, brevo_factory
     ):
         sync_mock.return_value = SyncResult(True, "succeeded", "ready", 200)
+        api_instance = brevo_factory.return_value
+        api_instance.send_transac_email.side_effect = [
+            ApiException("temporary failure"),
+            {"messageId": "stubbed"},
+        ]
 
-        with patch("exam.views.send_mail", side_effect=RuntimeError("temporary failure")):
-            with self.captureOnCommitCallbacks(execute=True):
-                outcome = self.approve(schedule_processing=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            outcome = self.approve(schedule_processing=True)
 
         exemption = MainExamExemption.objects.get(pk=outcome.exemption.pk)
         account = CentreUserAccount.objects.get(pk=exemption.centre_account_id)
@@ -186,14 +188,12 @@ class MainExamExemptionTests(TestCase):
         original_password_hash = self.source_user.password
         original_username = self.source_user.username
         self.assertEqual(exemption.email_status, MainExamExemption.EMAIL_FAILED)
-        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(api_instance.send_transac_email.call_count, 1)
 
         result = process_exemption(exemption.pk, stage="email")
 
         self.assertEqual(result.email_status, MainExamExemption.EMAIL_SENT)
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, [self.candidate.email])
-        self.assertEqual(mail.outbox[0].from_email, "credentials@example.test")
+        self.assertEqual(api_instance.send_transac_email.call_count, 2)
         self.assertEqual(CentreUserAccount.objects.get().pk, original_account_id)
         self.assertEqual(self.source_user.password, original_password_hash)
         self.assertEqual(self.source_user.username, original_username)
@@ -201,6 +201,23 @@ class MainExamExemptionTests(TestCase):
             MainExamRegistration.objects.get(user=self.source_user).is_mail_send
         )
         self.assertFalse(MainExamProgress.objects.filter(user=self.source_user).exists())
+
+    @patch("exam.views._get_brevo_transactional_emails_api")
+    def test_normal_main_exam_credentials_use_working_brevo_transport(self, brevo_factory):
+        account = ensure_centre_user_account_for_pass(
+            self.candidate, self.source_user, username="main-centre"
+        )
+        api_instance = brevo_factory.return_value
+        api_instance.send_transac_email.return_value = {"messageId": "stubbed"}
+
+        self.assertTrue(main_email_send(account))
+
+        brevo_factory.assert_called_once_with()
+        api_instance.send_transac_email.assert_called_once()
+        email_data = api_instance.send_transac_email.call_args.args[0]
+        self.assertEqual(email_data.to, [{"email": self.candidate.email}])
+        self.assertIn(f"Username:</strong> {account.user.username}", email_data.html_content)
+        self.assertIn(f"Password:</strong> {account.mobile}", email_data.html_content)
 
     @patch("exam.exemptions.sync_exempted_user")
     def test_preexisting_account_is_reused_without_overwriting_exam_status(self, sync_mock):
