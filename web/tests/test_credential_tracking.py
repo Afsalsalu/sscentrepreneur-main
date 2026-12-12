@@ -4,7 +4,9 @@ from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
+from django.contrib.auth.hashers import make_password
 from django.core import management
+from django.core.management.base import CommandError
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -328,35 +330,102 @@ class MainExamPasswordCompatibilityTests(TestCase):
         self.assertEqual(self.login(reg, "legacy-pw").status_code, 302)
         self.assertEqual(self.login(reg, "wrong").status_code, 200)
 
+    def run_cmd(self, *args):
+        out = StringIO()
+        management.call_command("hash_main_exam_passwords", *args, stdout=out)
+        return out.getvalue()
+
     def test_hash_command_dry_run_then_apply_is_idempotent(self):
         reg = MainExamRegistration.objects.create(
             user=self.user, username="T2", password="plain-two", mobile="9000000008")
-        out = StringIO()
-        management.call_command("hash_main_exam_passwords", stdout=out)
+        other_user, other_temp = make_candidate(username="other-hash", mobile="9111111111", email="o@example.com")
+        done = MainExamRegistration.objects.create(
+            user=other_user, username="T3", password=make_password("already"), mobile="9000000007")
+        done_hash = done.password
+
+        text = self.run_cmd()  # dry run
         reg.refresh_from_db()
-        self.assertEqual(reg.password, "plain-two")
-        management.call_command("hash_main_exam_passwords", "--apply", stdout=out)
+        self.assertEqual(reg.password, "plain-two")  # read-only
+        self.assertIn("total records found:        2", text)
+        self.assertIn("records updated:            0", text)
+        self.assertIn("remaining plaintext count:  1", text)
+
+        text = self.run_cmd("--apply", "--confirm-new-code-live")
         reg.refresh_from_db()
         hashed = reg.password
         self.assertTrue(check_password("plain-two", hashed))
-        management.call_command("hash_main_exam_passwords", "--apply", stdout=out)
-        reg.refresh_from_db()
-        self.assertEqual(reg.password, hashed)
-        self.assertNotIn("plain-two", out.getvalue())
+        self.assertIn("records updated:            1", text)
+        self.assertIn("records failed:             0", text)
+        self.assertIn("remaining plaintext count:  0", text)
+        self.assertNotIn("plain-two", text)
+
+        text = self.run_cmd("--apply", "--confirm-new-code-live")  # re-run is a no-op
+        reg.refresh_from_db(); done.refresh_from_db()
+        self.assertEqual((reg.password, done.password), (hashed, done_hash))
+        self.assertIn("records updated:            0", text)
         self.assertEqual(self.login(reg, "plain-two").status_code, 302)
+
+    def test_apply_requires_confirmation_flag(self):
+        MainExamRegistration.objects.create(
+            user=self.user, username="T4", password="plain-four", mobile="9000000006")
+        with self.assertRaises(CommandError):
+            self.run_cmd("--apply")
+        self.assertEqual(MainExamRegistration.objects.get().password, "plain-four")
+
+    def test_hash_failure_is_counted_reported_and_leaves_row_untouched(self):
+        MainExamRegistration.objects.create(
+            user=self.user, username="T5", password="plain-five", mobile="9000000005")
+        out = StringIO()
+        with patch("exam.management.commands.hash_main_exam_passwords.hash_main_exam_password",
+                   side_effect=RuntimeError("boom")):
+            with self.assertRaises(CommandError):
+                management.call_command("hash_main_exam_passwords", "--apply",
+                                        "--confirm-new-code-live", stdout=out)
+        self.assertIn("records failed:             1", out.getvalue())
+        self.assertIn("remaining plaintext count:  1", out.getvalue())
+        self.assertEqual(MainExamRegistration.objects.get().password, "plain-five")
 
 
 class BackfillTests(TestCase):
-    def test_backfill_is_dry_run_by_default_idempotent_and_marks_unknown(self):
-        user, temp = make_candidate(username="bf1", payment=True)
-        MainExamRegistration.objects.create(
-            user=user, username="TECbf", password="p", mobile=temp.mobile)
+    def run_cmd(self, *args):
         out = StringIO()
-        management.call_command("backfill_credential_events", stdout=out)
+        try:
+            management.call_command("backfill_credential_events", *args, stdout=out)
+        finally:
+            self.last = out.getvalue()
+        return self.last
+
+    def setUp(self):
+        self.user, self.temp = make_candidate(username="bf1", payment=True)
+        MainExamRegistration.objects.create(
+            user=self.user, username="TECbf", password="p", mobile=self.temp.mobile)
+
+    def test_dry_run_is_read_only_apply_is_idempotent_and_marks_unknown(self):
+        text = self.run_cmd()
         self.assertFalse(E.objects.exists())
-        management.call_command("backfill_credential_events", "--apply", stdout=out)
+        self.assertIn("total records found:        1 linked candidates", text)
+        self.assertIn("records to create (dry run): 2", text)
+        text = self.run_cmd("--apply")
         self.assertEqual(E.objects.count(), 2)
+        self.assertIn("records updated (created): 2", text)
+        self.assertIn("records failed:             0", text)
         self.assertEqual(set(E.objects.values_list("email_status", flat=True)), {E.EMAIL_UNKNOWN})
-        management.call_command("backfill_credential_events", "--apply", stdout=out)
-        self.assertEqual(E.objects.count(), 2)
         self.assertEqual(E.objects.get(event_type=E.EVENT_REGISTRATION).username, "bf1")
+        text = self.run_cmd("--apply")  # re-run creates nothing
+        self.assertEqual(E.objects.count(), 2)
+        self.assertIn("records updated (created): 0", text)
+        self.assertIn("already tracked: 2", text)
+
+    def test_backfill_never_changes_users_or_passwords(self):
+        before = (User.objects.get(pk=self.user.pk).password, MainExamRegistration.objects.get().password)
+        self.run_cmd("--apply")
+        after = (User.objects.get(pk=self.user.pk).password, MainExamRegistration.objects.get().password)
+        self.assertEqual(before, after)
+
+    def test_failed_records_are_counted_and_command_exits_nonzero(self):
+        with patch("web.management.commands.backfill_credential_events.record_event",
+                   return_value=(None, False)):
+            with self.assertRaises(CommandError):
+                self.run_cmd("--apply")
+        self.assertIn("records failed:             2", self.last)
+        self.assertFalse(E.objects.exists())
