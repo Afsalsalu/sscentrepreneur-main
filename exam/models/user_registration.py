@@ -168,7 +168,9 @@ class Complaints(models.Model):
 class MainExamRegistration(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     username = models.CharField(max_length=255, unique=True)
-    password = models.CharField(max_length=100)
+    # Holds a Django password hash (legacy rows may still be plaintext until
+    # `hash_main_exam_passwords` runs). 128 fits any built-in hasher.
+    password = models.CharField(max_length=128)
     mobile = models.CharField(max_length=15, unique=True)
     is_passed = models.BooleanField(default=False)
     is_mail_send = models.BooleanField(default=False)

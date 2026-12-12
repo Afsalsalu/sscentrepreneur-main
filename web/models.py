@@ -1102,3 +1102,104 @@ class MainCertificatePayment(models.Model):
 
 
 
+
+
+class UserCredentialEvent(models.Model):
+    """Audit trail of credential-issuing events.
+
+    Never stores a password or a password hash. One row per
+    (candidate, event type); a candidate's username history is the set of
+    their rows, each holding the username that was issued at that event.
+    """
+
+    EVENT_REGISTRATION = "registration_payment"
+    EVENT_TEC_PASSED = "tec_passed"
+    EVENT_MAIN_EXAM_PASSED = "main_exam_passed"
+    EVENT_CHOICES = [
+        (EVENT_REGISTRATION, "Registration Payment"),
+        (EVENT_TEC_PASSED, "TEC Exam Passed"),
+        (EVENT_MAIN_EXAM_PASSED, "Main Exam Passed"),
+    ]
+
+    EMAIL_PENDING = "pending"
+    EMAIL_SENT = "sent"
+    EMAIL_FAILED = "failed"
+    EMAIL_UNKNOWN = "unknown"
+    EMAIL_CHOICES = [
+        (EMAIL_PENDING, "Pending"),
+        (EMAIL_SENT, "Sent"),
+        (EMAIL_FAILED, "Failed"),
+        (EMAIL_UNKNOWN, "Unknown"),
+    ]
+
+    temp_user = models.ForeignKey(
+        "exam.TemporaryUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="credential_events",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="credential_events",
+    )
+    tec_registration = models.ForeignKey(
+        "exam.MainExamRegistration",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="credential_events",
+    )
+    username = models.CharField(max_length=150, db_index=True)
+    event_type = models.CharField(max_length=32, choices=EVENT_CHOICES)
+    generated_at = models.DateTimeField(default=timezone.now, db_index=True)
+    email_status = models.CharField(
+        max_length=16, choices=EMAIL_CHOICES, default=EMAIL_PENDING
+    )
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_failure_reason = models.CharField(max_length=160, blank=True, default="")
+    email_attempts = models.PositiveSmallIntegerField(default=0)
+    email_last_attempt_at = models.DateTimeField(null=True, blank=True)
+    source = models.CharField(max_length=64, blank=True, default="")
+    payment_ref = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-generated_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("temp_user", "event_type"),
+                name="web_credential_event_candidate_type_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["event_type", "email_status"], name="web_credev_type_email_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.get_event_type_display()} - {self.username}"
+
+
+class UserCredentialResetLog(models.Model):
+    """History of password-reset links issued by an administrator."""
+
+    event = models.ForeignKey(
+        UserCredentialEvent, on_delete=models.CASCADE, related_name="reset_logs"
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="credential_reset_requests",
+    )
+    target = models.CharField(max_length=16, default="account")  # account | tec
+    requested_at = models.DateTimeField(default=timezone.now)
+    email_status = models.CharField(max_length=16, default="pending")
+    failure_reason = models.CharField(max_length=160, blank=True, default="")
+
+    class Meta:
+        ordering = ["-requested_at", "-id"]

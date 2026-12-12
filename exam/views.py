@@ -40,6 +40,9 @@ from sib_api_v3_sdk.rest import ApiException
 
 
 from .models.user_registration import MainExamRegistration
+from .main_exam_passwords import hash_main_exam_password, verify_main_exam_password
+from web.credential_tracking import record_event, track_and_send
+from web.models import UserCredentialEvent
 from .local_accounts import (
     LocalCentreUserAccountError,
     ensure_centre_user_account_for_pass,
@@ -873,13 +876,28 @@ def assessments(request):
             except MainExamRegistration.DoesNotExist:
                 existing_user = None
             if not existing_user:
-                new_user = MainExamRegistration.objects.create(user=auth_user, 
-                                            username = new_username, 
-                                            password = current_user.mobile, 
-                                            mobile = current_user.mobile)
-                new_user.save()
-                tec_passed_email_send(new_user)
-                return redirect('exam:dashboard')
+                already = MainExamRegistration.objects.filter(user=auth_user).first()
+                if already is not None:
+                    # Credentials were issued earlier: just make sure the
+                    # tracking row exists. No new record, no new email.
+                    record_event(
+                        UserCredentialEvent.EVENT_TEC_PASSED,
+                        temp_user=current_user, user=auth_user, username=already.username,
+                        source="tec_pass_existing", tec_registration=already,
+                        email_status=UserCredentialEvent.EMAIL_UNKNOWN,
+                    )
+                else:
+                    new_user = MainExamRegistration.objects.create(user=auth_user, 
+                                                username = new_username, 
+                                                password = hash_main_exam_password(current_user.mobile), 
+                                                mobile = current_user.mobile)
+                    new_user.save()
+                    track_and_send(
+                        UserCredentialEvent.EVENT_TEC_PASSED,
+                        temp_user=current_user, user=auth_user, username=new_username,
+                        source="tec_pass", tec_registration=new_user,
+                    )
+                    return redirect('exam:dashboard')
         except Exception as e:
             messages.error(request, f'error{e}')
     return render(
@@ -974,13 +992,28 @@ def update_user_progress(user, exam_category, score):
             except MainExamRegistration.DoesNotExist:
                 existing_user = None
             if not existing_user:
-                new_user = MainExamRegistration.objects.create(user=auth_user, 
-                                            username = new_username, 
-                                            password = current_user.mobile, 
-                                            mobile = current_user.mobile)
-                new_user.save()
-                tec_passed_email_send(new_user)
-                return redirect('exam:dashboard')
+                already = MainExamRegistration.objects.filter(user=auth_user).first()
+                if already is not None:
+                    # Credentials were issued earlier: just make sure the
+                    # tracking row exists. No new record, no new email.
+                    record_event(
+                        UserCredentialEvent.EVENT_TEC_PASSED,
+                        temp_user=current_user, user=auth_user, username=already.username,
+                        source="tec_pass_existing", tec_registration=already,
+                        email_status=UserCredentialEvent.EMAIL_UNKNOWN,
+                    )
+                else:
+                    new_user = MainExamRegistration.objects.create(user=auth_user, 
+                                                username = new_username, 
+                                                password = hash_main_exam_password(current_user.mobile), 
+                                                mobile = current_user.mobile)
+                    new_user.save()
+                    track_and_send(
+                        UserCredentialEvent.EVENT_TEC_PASSED,
+                        temp_user=current_user, user=auth_user, username=new_username,
+                        source="tec_pass", tec_registration=new_user,
+                    )
+                    return redirect('exam:dashboard')
         except Exception as e:
             print(f'error{e}')
 
@@ -1160,7 +1193,11 @@ def _complete_passed_main_exam(user, attempt):
                 username=new_username,
             )
 
-        main_email_send(centre_user)
+        track_and_send(
+            UserCredentialEvent.EVENT_MAIN_EXAM_PASSED,
+            temp_user=temp_user, user=locked_user, username=new_username,
+            source="main_exam_pass",
+        )
         sync_result = sync_qualified_user(temp_user)
         return {
             "account": centre_user,
@@ -2015,55 +2052,83 @@ def payment_success(request):
             payment = razorpay_client.payment.fetch(payment_id)
             if payment['status'] == 'captured':
                 user_email = payment['email']
-                temp_user = TemporaryUser.objects.get(email=user_email)
-                temp_user.payment = True
-                temp_user.save()
-
-                try:
-                    user = User.objects.create_user(username=temp_user.name, password=temp_user.mobile, email=temp_user.email, usertype='centre')
-                    temp_user.user = user
+                user = None
+                username = None
+                new_account = False
+                # Row lock + "already linked" check make replays of this callback
+                # idempotent: a candidate gets one Django user, ever.
+                with transaction.atomic():
+                    temp_user = TemporaryUser.objects.select_for_update().get(email=user_email)
+                    temp_user.payment = True
                     temp_user.save()
+                    if temp_user.user_id is None:
+                        try:
+                            username = generate_unique_username(temp_user.id)
+                            with transaction.atomic():  # savepoint: a failed insert must not poison the outer transaction
+                                user = User.objects.create_user(username=username, password=temp_user.mobile, email=temp_user.email, usertype='centre')
+                            temp_user.user = user
+                            temp_user.save()
+                            new_account = True
+                        except Exception as e:
+                            print(e)
+                    else:
+                        user = temp_user.user
 
-                    username = generate_unique_username(temp_user.id)
+                if user is not None:
+                    # Idempotent: one registration event per candidate.
+                    if new_account:
+                        track_and_send(
+                            UserCredentialEvent.EVENT_REGISTRATION,
+                            temp_user=temp_user, user=user, username=user.username,
+                            source="payment_success", payment_ref=str(payment_id or "")[:64],
+                        )
+                    elif not temp_user.main_exam_passed:
+                        # (after the Main Exam the login username was replaced; the
+                        # backfill command recovers the original one safely)
+                        record_event(
+                            UserCredentialEvent.EVENT_REGISTRATION,
+                            temp_user=temp_user, user=user, username=user.username,
+                            source="payment_success_replay", payment_ref=str(payment_id or "")[:64],
+                            email_status=UserCredentialEvent.EMAIL_UNKNOWN,
+                        )
 
-                    user.username = username
-                    user.save()
-                    tec_email_send(temp_user)
-
-                    user_reg_district = get_object_or_404(RegistrationDistrict, district_id=temp_user.district)
-
+                if new_account:
                     try:
-                        form_data = {
-                        'name': username,
-                        'mobile': temp_user.mobile,
-                        'email': temp_user.email,
-                        'another_name': temp_user.another_name,
-                        'state': temp_user.state,
-                        'district': user_reg_district,
-                        'panchayat': temp_user.panchayat,
-                        'ward_number': temp_user.ward_number,
-                        'gender': temp_user.gender,
-                        'aadhaar_number': temp_user.aadhaar_number,
-                        'cheque_passbook': temp_user.cheque_passbook,
-                        'date_of_birth': temp_user.date_of_birth,
-                        'address': temp_user.address,
-                        'photo': temp_user.photo,
-                        }
-                        form = UserRegistrationForm(form_data)
-                    
-                        if form.is_valid():
-                            user_registration = form.save(commit=False)
-                            user_registration.user = user
-                            user_registration.is_paid = True  # Setting is_paid manually
-                            user_registration.save()
-                            messages.success(request, "User registration successful.")
-                        else:
-                            messages.error(request, f"Form errors: {form.errors}")
-                    
+                        username = user.username
+                        user_reg_district = get_object_or_404(RegistrationDistrict, district_id=temp_user.district)
+
+                        try:
+                            form_data = {
+                            'name': username,
+                            'mobile': temp_user.mobile,
+                            'email': temp_user.email,
+                            'another_name': temp_user.another_name,
+                            'state': temp_user.state,
+                            'district': user_reg_district,
+                            'panchayat': temp_user.panchayat,
+                            'ward_number': temp_user.ward_number,
+                            'gender': temp_user.gender,
+                            'aadhaar_number': temp_user.aadhaar_number,
+                            'cheque_passbook': temp_user.cheque_passbook,
+                            'date_of_birth': temp_user.date_of_birth,
+                            'address': temp_user.address,
+                            'photo': temp_user.photo,
+                            }
+                            form = UserRegistrationForm(form_data)
+
+                            if form.is_valid():
+                                user_registration = form.save(commit=False)
+                                user_registration.user = user
+                                user_registration.is_paid = True  # Setting is_paid manually
+                                user_registration.save()
+                                messages.success(request, "User registration successful.")
+                            else:
+                                messages.error(request, f"Form errors: {form.errors}")
+
+                        except Exception as e:
+                            messages.error(request, f"Error creating user: {e}")
                     except Exception as e:
-                        messages.error(request, f"Error creating user: {e}")
-                except Exception as e:
-                    print(e)
+                        print(e)
                 return JsonResponse({"success": True, "message": "Payment Successful", "redirect_url": "/exam/userlogin/"})
             else:
                 return JsonResponse({"success": False, "message": "Payment Failed"})
@@ -2087,7 +2152,7 @@ def tec_email_send(user_registration):
 
     api_instance = _get_brevo_transactional_emails_api()
     if api_instance is None:
-        return
+        return False
 
     email_data = SendSmtpEmail(
         to=[{"email": user_registration.email}],
@@ -2102,8 +2167,10 @@ def tec_email_send(user_registration):
     try:
         api_response = api_instance.send_transac_email(email_data)
         print("Email sent successfully:", api_response)
+        return True
     except ApiException as e:
         print(f"Exception when sending email: {e}\n")
+        return False
 
 
 
@@ -2306,7 +2373,7 @@ def tec_passed_email_send(user_registration):
 
     api_instance = _get_brevo_transactional_emails_api()
     if api_instance is None:
-        return
+        return False
 
     email_data = SendSmtpEmail(
         to=[{"email": user_registration.user.email}],
@@ -2321,8 +2388,10 @@ def tec_passed_email_send(user_registration):
     try:
         api_response = api_instance.send_transac_email(email_data)
         print("Email sent successfully:", api_response)
+        return True
     except ApiException as e:
         print(f"Exception when sending email: {e}\n")
+        return False
 
 
 
@@ -2355,7 +2424,7 @@ def main_exam_login(request):
                     errors['username'] = (
                         'This username does not match your Main Exam registration.'
                     )
-                elif user_now.password != password:
+                elif not verify_main_exam_password(user_now, password):
                     errors['password'] = 'Incorrect Main Exam password.'
                 else:
                     return redirect('exam:document_validation')

@@ -53,6 +53,10 @@
                 <a class="{% if request.resolver_match.url_name == 'super_certificate_payments' %}is-active{% endif %}" href="{% url 'web:super_certificate_payments' %}">Certificate payments</a>
                 <a class="{% if request.resolver_match.url_name == 'super_wallet_transactions' %}is-active{% endif %}" href="{% url 'web:super_wallet_transactions' %}">Wallet / transactions</a>
             </details>
+            <details class="super-nav__group" {% if active_nav == 'credentials' %}open{% endif %}>
+                <summary><i data-lucide="users"></i><span>User management</span><i data-lucide="chevron-down" class="super-nav__chevron"></i></summary>
+                <a class="{% if request.resolver_match.url_name == 'super_credentials' or request.resolver_match.url_name == 'super_credential_detail' %}is-active{% endif %}" href="{% url 'web:super_credentials' %}">User Credentials</a>
+            </details>
             <a href="{% url 'web:super_states' %}" class="super-nav__link {% if active_nav == 'states' %}is-active{% endif %}"><i data-lucide="map"></i><span>States &amp; districts</span></a>
             <details class="super-nav__group" {% if active_nav == 'content' %}open{% endif %}>
                 <summary><i data-lucide="library-big"></i><span>Services &amp; content</span><i data-lucide="chevron-down" class="super-nav__chevron"></i></summary>

@@ -100,6 +100,13 @@ from .super_dashboard_pages import (
     SuperStatesView,
     SuperWalletView,
 )
+from .super_dashboard_credentials import (
+    SuperCredentialDetailView,
+    SuperCredentialListView,
+    SuperCredentialResetPasswordView,
+    SuperCredentialRetryEmailView,
+    tec_reset_confirm,
+)
 from .super_dashboard_exam import (
     SuperDocumentValidationDecisionView,
     SuperDocumentValidationsView,
@@ -227,6 +234,11 @@ urlpatterns = [
     path("super-dashboard/reports/exams/", SuperExamReportView.as_view(), name="super_exam_report"),
     path("super-dashboard/reports/payments/", SuperPaymentReportView.as_view(), name="super_payment_report"),
     path("super-dashboard/integrations/", SuperIntegrationStatusView.as_view(), name="super_integrations"),
+    path("super-dashboard/credentials/", SuperCredentialListView.as_view(), name="super_credentials"),
+    path("super-dashboard/credentials/<int:pk>/", SuperCredentialDetailView.as_view(), name="super_credential_detail"),
+    path("super-dashboard/credentials/<int:pk>/retry-email/", SuperCredentialRetryEmailView.as_view(), name="super_credential_retry_email"),
+    path("super-dashboard/credentials/<int:pk>/reset-password/", SuperCredentialResetPasswordView.as_view(), name="super_credential_reset_password"),
+    path("credentials/tec-reset/<uidb64>/<token>/", tec_reset_confirm, name="credential_tec_reset_confirm"),
     path("super-dashboard/settings/", SuperSettingsView.as_view(), name="super_settings"),
     # Custom Login
     path("login/", views.login_view, name="login_view"),
